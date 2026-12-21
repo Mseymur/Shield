@@ -1,0 +1,122 @@
+/* Chat settings and backup: grouped rows like iOS settings, in Null tokens. The switch is a native checkbox with
+   role="switch", so keyboards, screen readers and forms keep working; only its look is custom. */
+
+.settings-group { display: grid; gap: var(--space-2); padding-block: var(--space-2) var(--space-4); }
+.settings-group + .settings-group { border-top: var(--border); padding-top: var(--space-4); }
+.settings-group-title { font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text-muted); }
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-row:hover:not(:disabled) { background: var(--color-surface-2); }
+.settings-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.settings-row:disabled { opacity: 0.5; cursor: default; }
+.settings-row-danger { color: var(--color-danger); }
+.settings-row-end { margin-left: auto; color: var(--color-text-muted); }
+
+.settings-switch { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-2) var(--space-3); cursor: pointer; }
+.settings-switch-text { flex: 1; min-width: 0; display: grid; gap: var(--space-1); }
+.settings-switch input[role="switch"] {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 13px;
+  background: var(--color-surface-2);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+.settings-switch input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+  transition: transform 180ms cubic-bezier(.2, .8, .2, 1), background-color 160ms ease;
+}
+.settings-switch input[role="switch"]:checked { background: var(--color-accent); }
+.settings-switch input[role="switch"]:checked::after { transform: translateX(18px); background: var(--color-on-accent); }
+.settings-switch input[role="switch"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+.settings-switch input[role="switch"]:disabled { opacity: 0.5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .settings-switch input[role="switch"], .settings-switch input[role="switch"]::after { transition: none; } }
+
+/* Recovery key: shown once, large, one 4-character group per cell so it reads and copies cleanly */
+.recovery-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  letter-spacing: 0.06em;
+  user-select: all;
+}
+.recovery-key span { white-space: nowrap; }
+.backup-status { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); }
+.backup-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* After a restore: someone's account key differs from the backup's */
+.backup-warning {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+/* Chat info opens on who or what the chat is: pattern, name, how it's protected */
+.chat-info-hero { display: grid; justify-items: center; gap: var(--space-1); padding-bottom: var(--space-2); text-align: center; }
+.chat-info-hero .chat-info-avatar { width: 72px; height: 72px; padding: 9px; margin-bottom: var(--space-2); }
+.chat-info-name { font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--color-text); overflow-wrap: anywhere; }
+.chat-info-sub { font-size: var(--text-sm); color: var(--color-text-muted); }
+/* Inside a sheet the grouped lists sit on the sheet's own surface, so they take the next step up */
+.sheet .settings-list.chat-info-list { background: var(--color-surface-2); }
+.sheet .settings-list.chat-info-list .settings-list-row:hover { background: var(--color-line); }
+/* Members listed in chat info: a small pattern where the icon would be */
+.chat-info-list .chat-info-member-avatar { flex: none; width: 28px; height: 28px; padding: 4px; }
+.chat-info-list .settings-list-row.is-static { cursor: default; }
+.chat-info-list .settings-list-row.is-static:hover { background: none; }
+.chat-info-list .badge { flex: none; }
+.chat-info-list > li + li .settings-list-row:has(.chat-info-member-avatar)::before { left: calc(var(--space-4) + 28px + var(--space-4)); }
+.chat-info-rule { max-width: 34ch; margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted); }
+/* A switch inside a grouped row: the row is the label, the switch sits where a chevron would */
+.chat-info-list .settings-switch { flex: none; padding: 0; }
+.chat-info-note { margin-top: calc(-1 * var(--space-2)); padding-inline: var(--space-4); }
+.chat-info-back { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch);
+  color: var(--color-text-muted); text-decoration: none; }
+/* A person's screen in Members: pattern and name side by side, their state under the name, then the number */
+.member-hero { display: flex; align-items: center; gap: var(--space-4); }
+.member-hero .member-hero-avatar { flex: none; width: 64px; height: 64px; padding: 8px; }
+.member-hero-text { min-width: 0; display: grid; justify-items: start; gap: var(--space-1); }
+.member-hero-name { font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--color-text); overflow-wrap: anywhere; }
+.member-state { font-size: var(--text-sm); color: var(--color-text-muted); }
+.member-state.is-verified { color: var(--color-success); }
+.member-state.is-changed { color: var(--color-danger); }
+.member-code-digits { margin: 0; font-size: var(--text-md); letter-spacing: 0.04em; line-height: 1.7; }
+.member-info { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; font-size: var(--text-sm);
+  color: var(--color-text-muted); text-decoration: none; }
+.member-info:hover { color: var(--color-text); }
+.safety-info { display: grid; gap: var(--space-3); }
+.safety-info p { color: var(--color-text); }
+.safety-info .form-text { color: var(--color-text-muted); }
+/* Verification at a glance in member lists: green when verified, quiet when not */
+.member-mark { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted); }
+.member-mark.is-verified { color: var(--color-success); }

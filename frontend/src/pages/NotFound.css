@@ -1,0 +1,21 @@
+/* Not found: same quiet layout as sign in. Buttons come from components.css. */
+
+.status-page { padding-top: var(--space-6); }
+
+.status-intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.status-intro .logo-mark { margin-bottom: var(--space-3); }
+.status-intro p { color: var(--color-text-muted); }
+
+.status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+@media (max-width: 576px) {
+  .status-page { padding-top: var(--space-4); }
+}

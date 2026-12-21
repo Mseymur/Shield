@@ -1,0 +1,62 @@
+/* Sign in, create account and 2FA setup share this layout. Fields and buttons come from components.css. */
+
+.auth {
+  padding-top: var(--space-6);
+}
+
+.auth-intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.auth-intro .logo-mark { margin-bottom: var(--space-3); }
+.auth-intro p { color: var(--color-text-muted); }
+
+.auth-alert {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+/* Signed out because this account signed in somewhere else: neutral, since it is news rather than an error */
+.auth-alert-info { background: var(--color-surface-2); color: var(--color-text); }
+.auth-alert-info .svg-inline--fa { color: var(--color-text-muted); }
+.auth-alert-hint { display: block; margin-top: var(--space-1); color: var(--color-text-muted); }
+
+.auth-switch {
+  padding-top: var(--space-4);
+  border-top: var(--border);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Password strength (create account) */
+.password-strength { display: flex; flex-direction: column; gap: var(--space-1); }
+.password-strength-meter {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-line);
+  overflow: hidden;
+}
+.password-strength-meter-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  transition: width var(--dur) var(--ease-out);
+}
+.password-strength-text { font-size: var(--text-sm); color: var(--color-text-muted); }
+.strength-weak .password-strength-meter-fill { width: 25%; background: var(--color-danger); }
+.strength-fair .password-strength-meter-fill { width: 50%; background: var(--color-warning); }
+.strength-good .password-strength-meter-fill { width: 75%; background: var(--color-accent); }
+.strength-strong .password-strength-meter-fill { width: 100%; background: var(--color-success); }
+
+@media (max-width: 576px) {
+  .auth { padding-top: var(--space-4); }
+}
+
+/* Lock screen: switch from the password to the code */

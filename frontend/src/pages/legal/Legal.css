@@ -1,0 +1,10 @@
+.legal { max-width: var(--measure, 70ch); margin: 0 auto; padding: var(--space-6, 32px) 0 var(--space-8, 64px); }
+.legal h1 { font-size: var(--text-2xl); margin-bottom: var(--space-3); }
+.legal h2 { font-size: var(--text-lg); margin: var(--space-6) 0 var(--space-3); }
+.legal p, .legal li { color: var(--color-text-muted); line-height: 1.6; }
+.legal p + p { margin-top: var(--space-3); }
+.legal ul { list-style: disc; padding-left: 1.25em; display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
+.legal strong { color: var(--color-text); }
+.legal table { width: 100%; border-collapse: collapse; margin: var(--space-4) 0; font-size: var(--text-sm, 0.9rem); display: block; overflow-x: auto; }
+.legal th, .legal td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-line, rgba(255, 255, 255, 0.1)); }
+.legal th { color: var(--color-text); }

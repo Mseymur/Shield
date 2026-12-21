@@ -1,0 +1,34 @@
+/* Wide screens: the chat list and the open chat side by side in one surface below the header (ChatShell.js) */
+.chat-shell {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) 1fr;
+  grid-template-rows: minmax(0, 1fr); /* both panes are exactly the shell's height and scroll inside */
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  height: calc(100vh - var(--total-header-height) - 2 * var(--content-spacing));
+  height: calc(100dvh - var(--total-header-height) - 2 * var(--content-spacing));
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-line);
+  overflow: hidden;
+}
+.chat-shell-list {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4);
+  border-right: var(--border);
+  background: var(--color-bg);
+}
+.chat-shell-list .page { max-width: none; gap: var(--space-4); animation: none; }
+.chat-shell-list .page-header h1 { font-size: var(--text-xl); }
+.chat-shell-list .panel.chats-panel { background: transparent; border-radius: 0; margin-inline: calc(-1 * var(--space-2)); }
+/* Hover, open menu and the open chat share one shape: the whole row, rounded */
+.chat-shell-list .list-row, .chat-shell-list .chat-row-item { border-radius: var(--radius); }
+/* The open chat: its whole row, button included */
+.chat-shell-list .chat-row-item:has([aria-current="page"]) { background: var(--color-surface-2); border-radius: var(--radius); }
+.chat-shell-room { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.chat-shell .room { max-width: none; height: 100%; border: 0; border-radius: 0; }
+.chat-shell .room-back { display: none; }
+.chat-shell-empty { margin: auto; max-width: 36ch; display: grid; justify-items: center; gap: var(--space-4); color: var(--color-text-muted); }

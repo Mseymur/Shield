@@ -1,0 +1,35 @@
+# No routine version-update pull requests (open-pull-requests-limit: 0): dependencies are updated by hand on main, the
+# one branch, after the test suites and the dependency-audit gates pass. Security updates aren't affected by that
+# limit: when a real vulnerability lands, Dependabot still opens a fix branch (Settings → Code security → Dependabot
+# security updates), and that's the only kind of branch it opens.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    ignore:
+      # Pinned and patched (frontend/patches/ts-mls+1.6.4.patch). Upgrade by hand, with a fresh review
+      # of docs/security/ts-mls-review.md and of the internals mirrored in frontend/src/e2ee/mls.js.
+      - dependency-name: ts-mls
+      # ts-mls 1.6.4 requires exactly this version as a peer, so it moves only together with ts-mls
+      - dependency-name: '@noble/curves'
+
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0

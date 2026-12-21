@@ -1,0 +1,121 @@
+diff --git a/node_modules/ts-mls/dist/src/clientState.js b/node_modules/ts-mls/dist/src/clientState.js
+index 45af97f..3f605ed 100644
+--- a/node_modules/ts-mls/dist/src/clientState.js
++++ b/node_modules/ts-mls/dist/src/clientState.js
+@@ -278,14 +278,21 @@ export async function validateRatchetTree(tree, groupContext, config, authServic
+                 const leafIndex = toLeafIndex(unmergedLeaf);
+                 const dp = directPath(leafToNodeIndex(leafIndex), leafWidth(tree.length));
+                 const nodeIndex = leafToNodeIndex(leafIndex);
+-                if (tree[nodeIndex]?.nodeType !== "leaf" && !dp.includes(toNodeIndex(i)))
++                // Shield patch (RFC 9420 7.9.2): the unmerged leaf must be a non-blank leaf AND a descendant of this
++                // node (upstream 1.6.4 and main use &&, which lets blank or non-descendant leaves through)
++                if (tree[nodeIndex]?.nodeType !== "leaf" || !dp.includes(toNodeIndex(i)))
+                     return new ValidationError("Unmerged leaf did not represent a non-blank descendant leaf node");
+                 for (const parentIdx of dp) {
++                    // Shield patch (port of upstream main): only nodes BETWEEN the leaf and this node are checked,
++                    // and they must CONTAIN the leaf; 1.6.4 demanded identical lists all the way to the root and
++                    // rejected valid trees after a removal followed by adds
++                    if (parentIdx === toNodeIndex(i))
++                        break;
+                     const dpNode = tree[parentIdx];
+                     if (dpNode !== undefined) {
+                         if (dpNode.nodeType !== "parent")
+                             return new InternalError("Expected parent node");
+-                        if (!arraysEqual(dpNode.parent.unmergedLeaves, n.parent.unmergedLeaves))
++                        if (!dpNode.parent.unmergedLeaves.includes(unmergedLeaf))
+                             return new ValidationError("non-blank intermediate node must list leaf node in its unmerged_leaves");
+                     }
+                 }
+@@ -456,7 +463,10 @@ export async function applyProposals(state, proposals, committerLeafIndex, pskSe
+         const newExtensions = flattenExtensions(grouped.group_context_extensions);
+         const [mutatedTree, addedLeafNodes] = await applyTreeMutations(state.ratchetTree, grouped, state.groupContext, sentByClient, state.clientConfig.authService, state.clientConfig.lifetimeConfig, cs.signature);
+         const [updatedPskSecret, pskIds] = await accumulatePskSecret(grouped.psk.map((p) => p.proposal.psk.preSharedKeyId), pskSearch, cs, zeroes);
+-        const selfRemoved = mutatedTree[leafToNodeIndex(toLeafIndex(state.privatePath.leafIndex))] === undefined;
++        // Shield patch: an Add in the same commit can fill the removed member's freed leaf, so "is my leaf blank?"
++        // misses that this member was removed. Look at the Remove proposals themselves.
++        const selfRemoved = grouped.remove.some((p) => p.proposal.remove.removed === state.privatePath.leafIndex)
++            || mutatedTree[leafToNodeIndex(toLeafIndex(state.privatePath.leafIndex))] === undefined;
+         const needsUpdatePath = allProposals.length === 0 || Object.values(grouped.update).length > 0 || Object.values(grouped.remove).length > 0;
+         return {
+             tree: mutatedTree,
+@@ -492,7 +502,8 @@ export async function applyProposals(state, proposals, committerLeafIndex, pskSe
+                 externalInitSecret,
+                 newMemberLeafIndex: nodeToLeafIndex(findBlankLeafNodeIndexOrExtend(treeAfterRemove)),
+             },
+-            selfRemoved: false,
++            // Shield patch: an external commit removing this member's leaf (a new device replacing it) removes it
++            selfRemoved: grouped.remove.some((p) => p.proposal.remove.removed === state.privatePath.leafIndex),
+             allProposals,
+         };
+     }
+diff --git a/node_modules/ts-mls/dist/src/codec/optional.js b/node_modules/ts-mls/dist/src/codec/optional.js
+index 32caf16..054a0b4 100644
+--- a/node_modules/ts-mls/dist/src/codec/optional.js
++++ b/node_modules/ts-mls/dist/src/codec/optional.js
+@@ -30,9 +30,8 @@ export function decodeOptional(decodeT) {
+             const result = decodeT(b, offset + 1);
+             return result === undefined ? undefined : [result[0], result[1] + 1];
+         }
+-        else {
+-            return [undefined, 1];
+-        }
++        // Shield patch: only 0 means absent; any other byte, or none at all, is malformed
++        return presenceOctet === 0 ? [undefined, 1] : undefined;
+     };
+ }
+ //# sourceMappingURL=optional.js.map
+\ No newline at end of file
+diff --git a/node_modules/ts-mls/dist/src/codec/variableLength.js b/node_modules/ts-mls/dist/src/codec/variableLength.js
+index e995242..d4be070 100644
+--- a/node_modules/ts-mls/dist/src/codec/variableLength.js
++++ b/node_modules/ts-mls/dist/src/codec/variableLength.js
+@@ -65,18 +65,22 @@ export function determineLength(data, offset = 0) {
+     else if (prefix === 1) {
+         if (offset + 2 > data.length)
+             throw new CodecError("Incomplete 2-byte length");
+-        return { length: ((firstByte & 0b00111111) << 8) | data[offset + 1], lengthFieldSize: 2 };
++        const length = ((firstByte & 0b00111111) << 8) | data[offset + 1];
++        // Shield patch: RFC 9420 2.1.2, a length not in its shortest form is malformed
++        if (length < 64)
++            throw new CodecError("Non-minimal 2-byte length");
++        return { length, lengthFieldSize: 2 };
+     }
+     else if (prefix === 2) {
+         if (offset + 4 > data.length)
+             throw new CodecError("Incomplete 4-byte length");
+-        return {
+-            length: ((firstByte & 0b00111111) << 24) |
+-                (data[offset + 1] << 16) |
+-                (data[offset + 2] << 8) |
+-                data[offset + 3],
+-            lengthFieldSize: 4,
+-        };
++        const length = ((firstByte & 0b00111111) << 24) |
++            (data[offset + 1] << 16) |
++            (data[offset + 2] << 8) |
++            data[offset + 3];
++        if (length < 16384)
++            throw new CodecError("Non-minimal 4-byte length");
++        return { length, lengthFieldSize: 4 };
+     }
+     else {
+         throw new CodecError("8-byte length not supported in this implementation");
+diff --git a/node_modules/ts-mls/dist/src/processMessages.js b/node_modules/ts-mls/dist/src/processMessages.js
+index 22712f8..4d3617d 100644
+--- a/node_modules/ts-mls/dist/src/processMessages.js
++++ b/node_modules/ts-mls/dist/src/processMessages.js
+@@ -124,7 +124,13 @@ async function processCommit(state, content, wireformat, pskSearch, callback, cs
+         throw new ValidationError("Could not validate epoch");
+     const senderLeafIndex = content.content.sender.senderType === "member" ? toLeafIndex(content.content.sender.leafIndex) : undefined;
+     const result = await applyProposals(state, content.content.commit.proposals, senderLeafIndex, pskSearch, false, cs);
+-    const action = callback({ kind: "commit", senderLeafIndex, proposals: result.allProposals });
++    // Shield patch: hand the policy the commit's authenticated_data (signed by the committer as part of its
++    // FramedContent), which carries members' signed approvals of anyone being added
++    // Shield patch: for an external commit (no member sender) also hand over the joiner's new leaf, so the policy
++    // can see who is joining before anything is applied
++    const action = callback({ kind: "commit", senderLeafIndex, proposals: result.allProposals,
++        authenticatedData: content.content.authenticatedData,
++        newMemberLeafNode: senderLeafIndex === undefined ? content.content.commit.path?.leafNode : undefined });
+     if (action === "reject") {
+         return { newState: state, actionTaken: action, consumed: [] };
+     }

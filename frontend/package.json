@@ -1,0 +1,42 @@
+{
+  "name": "shield-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-mono": "^5.3.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.0",
+    "@fontsource-variable/doto": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@fortawesome/fontawesome-svg-core": "^6.3.0",
+    "@fortawesome/free-solid-svg-icons": "^6.3.0",
+    "@fortawesome/react-fontawesome": "^0.2.0",
+    "@noble/curves": "2.0.1",
+    "@noble/hashes": "2.0.1",
+    "@simplewebauthn/browser": "14.0.0",
+    "patch-package": "8.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router-dom": "7.18.4",
+    "ts-mls": "1.6.4"
+  },
+  "scripts": {
+    "start": "vite",
+    "build": "vite build",
+    "vercel-build": "VITE_BUILD_ID=$VERCEL_GIT_COMMIT_SHA vite build",
+    "test": "vitest run",
+    "lint": "eslint src --max-warnings 0",
+    "postinstall": "patch-package --error-on-fail || (rm -rf node_modules/ts-mls && npm install --no-save --ignore-scripts && patch-package --error-on-fail)"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.1.2",
+    "eslint": "9.39.5",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.13.0",
+    "jsdom": "29.1.1",
+    "vite": "8.3.5",
+    "vitest": "5.0.5"
+  }
+}

@@ -1,0 +1,664 @@
+/*
+ * Shared components. Pages compose these and add layout only.
+ * A page stylesheet must not restyle .btn, form fields, .panel, .sheet or toasts.
+ */
+
+/* ---------- Buttons ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--touch);
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.btn:hover { text-decoration: none; }
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { opacity: 0.5; }
+/* A vote already cast: settled, not unavailable */
+.btn-done:disabled { opacity: 1; color: var(--color-text-muted); }
+
+.btn-primary { background: var(--color-accent); color: var(--color-on-accent); }
+.btn-primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+
+.btn-secondary { background: transparent; color: var(--color-text); border-color: var(--color-field-line); }
+.btn-secondary:hover:not(:disabled) { background: var(--color-surface-2); }
+
+.btn-quiet { background: transparent; color: var(--color-accent-text); padding-inline: var(--space-3); }
+.btn-quiet:hover:not(:disabled) { background: var(--color-accent-soft); }
+
+.btn-danger { background: var(--color-danger-fill); color: var(--color-on-danger-fill); }
+.btn-danger:hover:not(:disabled) { filter: brightness(0.92); }
+
+.btn-danger-quiet { background: transparent; color: var(--color-danger); border-color: var(--color-danger); }
+.btn-danger-quiet:hover:not(:disabled) { background: var(--color-danger-soft); }
+
+.btn-sm { min-height: 36px; padding: var(--space-1) var(--space-4); font-size: var(--text-sm); }
+.btn-lg { min-height: 52px; padding-inline: var(--space-6); }
+.btn-block { width: 100%; }
+
+/* Icon-only button: always pair with aria-label */
+.btn-icon {
+  display: inline-grid;
+  place-items: center;
+  width: var(--touch);
+  height: var(--touch);
+  flex: none;
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  font-size: var(--icon);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.btn-icon:hover:not(:disabled) { background: var(--color-surface-2); }
+.btn-icon.danger { color: var(--color-danger); }
+
+/* Round filled icon button, e.g. Send. Combine with .btn.btn-primary. */
+.btn-icon-primary { flex: none; width: var(--touch); height: var(--touch); padding: 0; }
+
+.btn-spinner { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- Forms ---------- */
+.form { display: flex; flex-direction: column; gap: var(--space-4); }
+
+.form-group { display: flex; flex-direction: column; gap: var(--space-2); }
+.form-group > label, .form-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+
+.form-control,
+.form-group input:not([type="checkbox"]):not([type="radio"]),
+.form-group textarea,
+.form-group select {
+  width: 100%;
+  min-height: var(--touch);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-field-line);
+  border-radius: var(--radius);
+  font-size: var(--text-md);  /* >=16px stops iOS zoom on focus */
+  -webkit-appearance: none;
+  appearance: none;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.form-control::placeholder,
+.form-group input::placeholder { color: var(--color-text-muted); opacity: 1; }
+.form-control:focus,
+.form-group input:focus,
+.form-group textarea:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+.form-control:disabled,
+.form-group input:disabled { opacity: 0.6; }
+.form-group [aria-invalid="true"] { border-color: var(--color-danger); }
+
+.form-text { font-size: var(--text-sm); color: var(--color-text-muted); }
+.form-error {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+}
+
+/* Field with a trailing control (e.g. Show password) */
+.input-row { position: relative; }
+.input-row input { padding-right: 84px; }
+.input-row .input-action {
+  position: absolute;
+  top: 0; right: var(--space-1);
+  height: 100%;
+  min-width: var(--touch);
+  padding-inline: var(--space-3);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+/* Checkbox */
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: var(--touch);
+  padding-block: var(--space-2);
+  cursor: pointer;
+}
+.check input {
+  width: 22px; height: 22px;
+  flex: none;
+  margin-top: 1px;
+  accent-color: var(--color-accent);
+}
+
+/* 6-digit code: one real input (paste, autofill, screen readers), six drawn cells. */
+.code-field { position: relative; width: 100%; max-width: 336px; }
+.code-field input {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  opacity: 0;
+  font-size: var(--text-md);
+  caret-color: transparent;
+}
+/* Stays invisible while disabled (signing in): .form-group input:disabled would otherwise show it at 0.6 */
+.code-field input:disabled { opacity: 0; }
+.code-cells { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--space-2); pointer-events: none; }
+.code-cells span {
+  display: grid;
+  place-items: center;
+  height: 52px;
+  border: 1px solid var(--color-field-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.code-field input:focus + .code-cells span.is-active {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+.code-field input[aria-invalid="true"] + .code-cells span { border-color: var(--color-danger); }
+
+/* ---------- Surfaces ---------- */
+.panel {
+  background: var(--color-surface);
+  border: var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.panel-title { font-size: var(--text-lg); }
+.panel-danger { border-color: var(--color-danger); }
+
+/* Rows inside a panel or list */
+.list { display: flex; flex-direction: column; }
+/* Friends: the row opens the chat; the trailing ⋯ button holds Remove and Block */
+.friend-row { display: flex; align-items: center; gap: var(--space-1); padding-inline-end: var(--space-2); border-bottom: var(--border); }
+.friend-row:last-child { border-bottom: 0; }
+/* The divider runs under the button too, so it's the row's, not the link's */
+.friend-row > .list-row, .chat-row-item > .list-row { flex: 1; min-width: 0; border-bottom: 0; }
+
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 64px;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border);
+  color: var(--color-text);
+  text-decoration: none;
+}
+/* A long-press opens the row's menu (usePressToOpen), not the browser's link preview or a text selection */
+.list-row[href] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.list-row:last-child { border-bottom: 0; }
+a.list-row:hover, .list-row.is-menu-open { background: var(--color-surface-2); text-decoration: none; }
+/* Pressed: a touch on a row answers at once, before the next screen loads */
+a.list-row:active { background: var(--color-surface-2); }
+.list-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.list-row-title { font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-row-meta { font-size: var(--text-sm); color: var(--color-text-muted); }
+
+/* Code shown for copying (join codes, 2FA secret) */
+.code-display {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--color-surface-2);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.code-display > span { flex: 1; min-width: 0; }
+
+/* Lists of chats and friends: the same borderless rounded card as the grouped lists; rows carry their own padding */
+.panel.chats-panel { padding: 0; gap: 0; overflow: hidden; border: 0; border-radius: var(--radius-lg); }
+
+/* Round icon buttons beside a page title (Chats): labelled for screen readers, titled for a mouse */
+.btn-round {
+  display: grid;
+  place-items: center;
+  width: var(--touch);
+  height: var(--touch);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font-size: var(--icon);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.btn-round:hover { background: var(--color-line); }
+.btn-round:active { transform: scale(0.94); }
+.btn-round:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.btn-round-primary, .btn-round-primary:hover { background: var(--color-text); color: var(--color-bg); }
+
+/* ---------- Grouped lists (Account hub, Friends actions): rows of icon / label / value / chevron ---------- */
+.account-group-title, .list-caption { padding-inline: var(--space-4); font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text-muted); }
+/* One rounded card per group; rows are 52px+, icon / label / value / chevron, dividers start after the icon */
+.settings-list { margin: 0; padding: 0; list-style: none; border-radius: var(--radius-lg); background: var(--color-surface); overflow: hidden; }
+.settings-list > li + li .settings-list-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(var(--space-4) + var(--icon) + var(--space-4));
+  right: 0;
+  border-top: var(--border);
+}
+.settings-list-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.settings-list-row:hover, .settings-list-row:active { background: var(--color-surface-2); text-decoration: none; }
+.settings-list-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.settings-list-icon { flex: none; width: var(--icon); color: var(--color-text-muted); }
+.settings-list-label { flex: 1; min-width: 0; }
+.settings-list-value { flex: none; font-size: var(--text-sm); color: var(--color-text-muted); }
+.settings-list-chevron { flex: none; font-size: 0.8em; color: var(--color-text-muted); }
+.settings-list-row.is-danger, .settings-list-row.is-danger .settings-list-icon { color: var(--color-danger); }
+.settings-list-row:disabled { opacity: 0.5; cursor: default; }
+.settings-list-row:disabled:hover { background: none; }
+
+
+/* ---------- Badges, avatars ---------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.badge-accent { background: var(--color-accent-soft); color: var(--color-accent-text); }
+/* A chat name this device's own rules flag: amber caution, quieter than danger red, the icon carries the hue */
+.badge-warning { background: var(--color-warning-soft); color: var(--color-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 35%, transparent); }
+.badge-warning .svg-inline--fa { color: var(--color-warning); }
+.badge-success { background: var(--color-success-soft); color: var(--color-success); }
+.badge-danger { background: var(--color-danger-soft); color: var(--color-danger); }
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 40px; height: 40px;
+  flex: none;
+  padding: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font-weight: var(--weight-bold);
+  text-transform: uppercase;
+  overflow: hidden;
+}
+.avatar-initial { display: none; }
+[data-brand="quiet"] .avatar { padding: 0; background: var(--color-accent-soft); color: var(--color-accent-text); }
+[data-brand="quiet"] .avatar-dots { display: none; }
+[data-brand="quiet"] .avatar-initial { display: inline; }
+
+.status-dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1.5px var(--color-text-muted);
+}
+.status-dot.online { background: var(--color-status-on); box-shadow: none; }
+
+/* ---------- Empty state ---------- */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--space-4);
+  color: var(--color-text-muted);
+}
+.empty-state h2 { color: var(--color-text); }
+.empty-state .empty-icon { font-size: var(--text-2xl); color: var(--color-accent-text); }
+
+/* ---------- Sheet / dialog (bottom sheet on phones, centred dialog on wider screens) ---------- */
+.sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--color-scrim);
+  animation: fade-in var(--dur) var(--ease-out);
+}
+.sheet {
+  width: 100%;
+  max-width: var(--page-narrow);
+  max-height: min(90dvh, 100%); /* 100%: the scrim, fitted above the keyboard by Sheet.js */
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-5) calc(var(--space-5) + var(--safe-area-bottom));
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: var(--shadow-sheet);
+  animation: sheet-up var(--dur) var(--ease-out);
+}
+.sheet-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: calc(var(--space-2) * -1) calc(var(--space-2) * -1) 0 0; }
+.sheet-title { font-size: var(--text-lg); }
+/* A sheet opened from another: back on the left, the title beside it, Close stays on the right */
+.sheet-back { margin-left: calc(var(--space-2) * -1); }
+.sheet-back + .sheet-title { flex: 1; min-width: 0; }
+/* A long sheet scrolls; its sections never shrink to fit (iOS Safari squeezed them, clipping rows inside rounded lists) */
+.sheet > * { flex-shrink: 0; }
+.sheet-body { color: var(--color-text-muted); }
+.sheet-actions { display: flex; gap: var(--space-3); justify-content: flex-end; flex-wrap: wrap; }
+.sheet-actions .btn { flex: 1 1 140px; }
+/* Long sheets scroll; their buttons stay pinned to the bottom, above the keyboard */
+.sheet > .sheet-actions:last-child { position: sticky; bottom: calc(-1 * var(--space-5)); margin-bottom: calc(-1 * var(--space-5)); padding-block: var(--space-3) var(--space-5); background: var(--color-surface); }
+.sheet-actions-stack { flex-direction: column; align-items: stretch; }
+.sheet-actions-stack .btn { flex: none; }
+/* Menus (a message's, a chat's): one grouped list of 48px rows (as in iOS and Signal), not a stack of pills */
+.sheet > .sheet-actions[role="menu"] { position: static; margin: 0; padding: 0; gap: 0; overflow: hidden; border-radius: var(--radius);
+  background: var(--color-surface-2); }
+.sheet-actions[role="menu"] .btn { justify-content: flex-start; min-height: 48px; padding: 0 var(--space-4); border: 0; border-radius: 0;
+  background: none; color: var(--color-text); font-weight: var(--weight-regular); box-shadow: none; }
+.sheet-actions[role="menu"] .btn + .btn { border-top: var(--border); }
+.sheet-actions[role="menu"] .btn-danger { color: var(--color-danger); }
+.sheet-actions[role="menu"] .btn:hover:not(:disabled) { background: var(--color-surface); filter: none; }
+.sheet-actions[role="menu"] .btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+/* The same menu at the pointer after a mouse right-click (Menu.js): compact rows, grows from the click */
+.menu-popover {
+  position: fixed;
+  z-index: var(--z-sheet);
+  min-width: 200px;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: var(--space-1);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-line), var(--shadow-sheet);
+  animation: menu-in var(--dur-fast) var(--ease-out);
+}
+.menu-popover > .sheet-actions[role="menu"] { flex-direction: column; gap: 0; }
+.menu-popover .sheet-actions[role="menu"] .btn {
+  flex: none;
+  justify-content: flex-start;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  box-shadow: none;
+}
+.menu-popover .sheet-actions[role="menu"] .btn + .btn { border-top: 0; }
+.menu-popover .sheet-actions[role="menu"] .btn-danger { color: var(--color-danger); }
+/* The destructive group sits apart from the rest */
+.menu-popover .sheet-actions[role="menu"] .btn:not(.btn-danger) + .btn-danger { margin-top: var(--space-1); box-shadow: 0 -1px 0 var(--color-line); border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+.menu-popover .sheet-actions[role="menu"] .btn:hover:not(:disabled),
+.menu-popover .sheet-actions[role="menu"] .btn:focus-visible { background: var(--color-surface-2); outline: none; }
+.menu-popover > .form-text { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--text-xs); }
+@keyframes menu-in { from { opacity: 0; transform: scale(0.96); } }
+@media (prefers-reduced-motion: reduce) { .menu-popover { animation: none; } }
+@media (min-width: 769px) {
+  .update-notice { top: auto; bottom: var(--space-5); left: var(--space-5); transform: none; width: min(380px, calc(100% - 2 * var(--space-5))); }
+}
+/* Codes read in full contrast and break evenly, never just after a hyphen */
+.code-display { color: var(--color-text); }
+.code-display > span { word-break: break-all; }
+/* Block buttons may wrap rather than spill out of their pill on narrow phones */
+.btn-block { white-space: normal; text-align: center; height: auto; padding-block: var(--space-3); }
+.friend-code-body { display: grid; gap: var(--space-3); }
+.friend-confirm-who { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); color: var(--color-text); font-weight: var(--weight-medium); }
+.friend-confirm-note { display: block; }
+/* A button that reads as a link inside a sentence */
+.btn-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+/* A checkbox with its sentence (consent, "I saved my recovery key"): a 22px box, the whole row tappable */
+.check-row { display: flex; align-items: flex-start; gap: var(--space-3); cursor: pointer; }
+.check-row input { flex: none; width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--color-accent); }
+.preview-line { display: block; }
+.preview-line + .preview-line { margin-top: var(--space-2); }
+.preview-meta { color: var(--color-text); }
+.preview-warning { color: var(--color-warning); }
+
+@media (min-width: 640px) {
+  .sheet-scrim { align-items: center; padding: var(--space-5); }
+  .sheet { border-radius: var(--radius-lg); padding-bottom: var(--space-5); animation-name: dialog-in; }
+  .sheet-actions .btn { flex: 0 0 auto; }
+}
+
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } }
+@keyframes dialog-in { from { transform: scale(0.97); opacity: 0; } }
+
+/* ---------- Toasts ---------- */
+.notifications-container {
+  position: fixed;
+  z-index: var(--z-toast);
+  left: 50%;
+  bottom: calc(var(--space-4) + var(--safe-area-bottom));
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 2 * var(--space-4)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.notification {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-4);
+  background: var(--color-text);
+  color: var(--color-bg);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-toast);
+  font-size: var(--text-sm);
+  animation: sheet-up var(--dur) var(--ease-out);
+}
+.notification-icon { flex: none; display: grid; place-items: center; }
+.notification-content { flex: 1; min-width: 0; }
+.notification-close { flex: none; width: var(--touch); height: var(--touch); display: grid; place-items: center; color: inherit; opacity: 0.8; border-radius: var(--radius-pill); }
+.notification-close:hover { opacity: 1; }
+.notification-action { flex: none; color: inherit; font-weight: var(--weight-bold); text-decoration: underline; min-height: var(--touch); padding-inline: var(--space-2); }
+
+.spinner {
+  width: 28px; height: 28px;
+  border: 3px solid var(--color-line);
+  border-top-color: var(--color-accent);
+  border-radius: var(--radius-pill);
+  animation: spin 0.9s linear infinite;
+}
+
+/* ---------- Logo: both marks render, the active brand's shows ---------- */
+.logo { display: inline-flex; flex: none; }
+.logo-quiet { display: none; }
+[data-brand="quiet"] .logo-null { display: none; }
+[data-brand="quiet"] .logo-quiet { display: block; }
+
+/* ---------- Glass: controls that float over content (iOS 26). Never on content itself. ---------- */
+.glass {
+  background: var(--color-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 1px 0 var(--color-glass-edge), 0 0 0 1px var(--color-line);
+}
+[data-brand="quiet"] .glass { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px var(--color-line); }
+
+/* "Shield was updated" (UpdateNotice.js): a floating bar under the header, clear of toasts and the tab bar. Solid,
+   not glass, so it stays readable over whatever page is behind it.
+   A required update (security fix) has a red dot and no "Not now". */
+.update-notice {
+  position: fixed;
+  z-index: var(--z-toast);
+  top: calc(var(--total-header-height) + var(--space-3));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, calc(100% - 2 * var(--space-4)));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-line), var(--shadow-toast);
+}
+.update-notice p { flex: 1 1 14ch; margin: 0; font-size: var(--text-sm); }
+.update-notice.is-required p::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-danger-fill);
+  vertical-align: 1px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--color-surface); }
+}
+
+/* ---------- Phone tab bar: Chats, Account, and a separate round New chat button ---------- */
+.tabbar {
+  position: fixed;
+  z-index: var(--z-header);
+  left: calc(var(--space-3) + var(--safe-area-left));
+  right: calc(var(--space-3) + var(--safe-area-right));
+  bottom: calc(var(--space-3) + var(--safe-area-bottom));
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.tabbar-tabs {
+  flex: 1;
+  display: flex;
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+}
+.tabbar-tab {
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 52px;
+  padding-top: var(--space-2);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+.tabbar-tab svg { font-size: var(--icon); }
+.tabbar-tab:hover { color: var(--color-text); text-decoration: none; }
+.tabbar-tab.active { background: var(--color-surface-2); color: var(--color-text); }
+.tabbar-fab {
+  display: grid;
+  place-items: center;
+  width: var(--tabbar-height);
+  height: var(--tabbar-height);
+  flex: none;
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  font-size: var(--icon);
+}
+/* Tab bar replaces the header links on phones; the header links do the job on wider screens. */
+@media (min-width: 769px) { .tabbar { display: none; } }
+@media (max-width: 768px) {
+  .header .header-nav-authed { display: none; } /* beats Header.css, which loads later */
+  /* Not in a room: the room fills the screen, and extra height would let its auto-scroll push the bar off-screen. */
+  /* Where the floating bar's top edge is (its own bottom offset, its height, the home indicator), plus a gap */
+  :root { --tabbar-clearance: calc(var(--space-3) + var(--tabbar-height) + var(--safe-area-bottom) + var(--space-6)); }
+  body.has-tabbar:not(.in-room) .content-container { padding-bottom: var(--tabbar-clearance); }
+  /* A control that takes focus, or is scrolled to, stops above the bar instead of under it (a room scrolls inside) */
+  html { scroll-padding-bottom: var(--tabbar-clearance); }
+  body.has-tabbar .notifications-container { bottom: calc(var(--tabbar-height) + var(--space-5) + var(--safe-area-bottom)); }
+  body.in-room .tabbar { display: none; }
+  /* The tab bar's round button already starts a new chat (on Friends the primary action is "Add a friend": keep it) */
+  .chats-new { display: none; } /* the tab bar's round button is New chat */
+  .header .btn-sm { min-height: var(--touch); }
+  .settings-group .choices-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------- Null: type details ---------- */
+/* Monospace headlines need tighter tracking than body text; body stays at the face's own spacing. */
+[data-brand="null"] h1 { letter-spacing: -0.04em; }
+[data-brand="null"] h2 { letter-spacing: -0.02em; }
+[data-brand="null"] .brand-name { font-family: var(--font-display); font-weight: 800; letter-spacing: 0.02em; }
+[data-brand="null"] .header { background: var(--color-glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+[data-brand="quiet"] .code-cells span { font-weight: var(--weight-regular); }
+
+/* ---------- Choice cards: radio groups that read as options (Appearance) ---------- */
+.choice-group { border: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-2); }
+.choices-row { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+.choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: var(--touch);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-field-line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice-label { font-weight: var(--weight-medium); }
+.choice-hint { font-size: var(--text-sm); color: var(--color-text-muted); }
+.choice:has(input:checked) { border-color: var(--color-text); box-shadow: inset 0 0 0 1px var(--color-text); background: var(--color-surface-2); }
+.choice:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* ---------- Pattern picker (Account) ---------- */
+.avatar-lg { width: 56px; height: 56px; padding: 7px; }
+.pattern-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pattern-choice { align-items: center; gap: var(--space-2); padding-block: var(--space-4) var(--space-3); }
+/* The picker is about patterns, so it shows them even under Quiet Room, which otherwise uses initials */
+[data-brand="quiet"] .pattern-choice .avatar { padding: 7px; background: var(--color-surface-2); color: var(--color-text); }
+[data-brand="quiet"] .pattern-choice .avatar-dots { display: block; }
+[data-brand="quiet"] .pattern-choice .avatar-initial { display: none; }

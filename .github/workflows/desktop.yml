@@ -1,0 +1,181 @@
+name: Desktop apps
+
+# Builds the macOS .dmg (Apple silicon and Intel) and the Windows installer, unsigned (see desktop/README.md).
+# Set the repository variable SHIELD_SERVER_URL (https only) to the server the apps may talk to; it is pinned
+# into the build. For a Microsoft Store package also set MSIX_IDENTITY_NAME, MSIX_PUBLISHER and
+# MSIX_PUBLISHER_DISPLAY_NAME from Partner Center.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac dir --arm64 --x64  # unsigned apps; sign-mac signs them and makes the disk images
+          - os: windows-latest
+            target: --win nsis
+    runs-on: ${{ matrix.os }}
+    env:
+      SHIELD_SERVER_URL: ${{ vars.SHIELD_SERVER_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: '22'  # no dependency cache: release builds install clean, never from another ref's cache
+
+      - name: Build the web client that gets bundled
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - run: npm ci
+        working-directory: desktop
+      - name: The app's version is the tag's (update checks compare it)
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        working-directory: desktop
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [ "$version" = "${TAG#desktop-v}" ] || { echo "desktop/package.json says $version but the tag is $TAG"; exit 1; }
+      - name: Security rules and Electron audit
+        working-directory: desktop
+        run: |
+          npm test
+          npm run audit
+      - name: Pin the server and bundle the client
+        working-directory: desktop
+        run: node scripts/prepare.mjs
+      - name: Package
+        working-directory: desktop
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: npx electron-builder $TARGET --publish never  # unquoted on purpose: TARGET holds several flags
+      - name: Package for the Microsoft Store (Microsoft signs it; no SmartScreen warning)
+        if: runner.os == 'Windows' && vars.MSIX_IDENTITY_NAME != ''
+        working-directory: desktop
+        shell: bash
+        env:  # through the environment, never interpolated into the script (expression injection)
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: >-
+          npx electron-builder --win appx --publish never
+          -c.appx.identityName="$MSIX_IDENTITY_NAME"
+          -c.appx.publisher="$MSIX_PUBLISHER"
+          -c.appx.publisherDisplayName="$MSIX_PUBLISHER_DISPLAY_NAME"
+
+      - name: Keep the Mac apps whole for the signing job (artifacts drop symlinks and permissions)
+        if: runner.os == 'macOS'
+        working-directory: desktop/dist
+        run: |
+          tar -czf Shield-mac-arm64.app.tgz -C mac-arm64 Shield.app
+          tar -czf Shield-mac-x64.app.tgz -C mac Shield.app
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: shield-desktop-${{ runner.os }}
+          path: |
+            desktop/dist/*.app.tgz
+            desktop/dist/*.exe
+            desktop/dist/*.appx
+          if-no-files-found: error
+
+  # Signs the Mac apps with Shield's own certificate, so the keychain recognises every version as the same app and
+  # stops asking about "Shield Safe Storage" after updates. Its own fresh runner, like publish: anyone holding this
+  # key could sign an app that macOS lets read Shield's keychain item, so it never shares a machine with npm install
+  # scripts or electron-builder. Only system tools run here.
+  sign-mac:
+    needs: build
+    # Like publish: only the owner's own tag push ever unlocks the signing secret
+    if: startsWith(github.ref, 'refs/tags/desktop-v') && github.triggering_actor == github.repository_owner
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: shield-desktop-macOS
+          path: unsigned
+      - name: Sign, check, and make the disk images
+        env:  # through the environment, never interpolated into the script
+          P12: ${{ secrets.MAC_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MAC_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          p12="$RUNNER_TEMP/signing.p12"
+          # codesign on the runner only finds identities in keychains on the search list; restore it on exit
+          original=$(security list-keychains -d user | tr -d '"' | xargs)
+          trap 'security list-keychains -d user -s $original; security delete-keychain "$keychain" 2>/dev/null || true; rm -f "$p12"' EXIT
+          keychain_password=$(openssl rand -hex 24)
+          printf '%s' "$P12" | base64 --decode > "$p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 900 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign > /dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $original
+          security find-identity -p codesigning "$keychain"
+          identity=$(security find-identity -p codesigning "$keychain" | awk '/"Shield Desktop \(self-signed\)"/ {print $2; exit}')
+          [ -n "$identity" ] || { echo "Shield's signing certificate isn't in MAC_SIGNING_P12"; exit 1; }
+          mkdir signed
+          for arch in arm64 x64; do
+            mkdir "work-$arch"
+            tar -xzf "unsigned/Shield-mac-$arch.app.tgz" -C "work-$arch"
+            codesign --force --deep --sign "$identity" --keychain "$keychain" "work-$arch/Shield.app"
+            codesign --verify --deep --strict --verbose=2 "work-$arch/Shield.app"
+            # The keychain trusts this requirement: the same for every version signed with this certificate
+            requirement=$(codesign -d -r- "work-$arch/Shield.app" 2>&1 | grep 'designated =>')
+            echo "$requirement"
+            case "$requirement" in *'identifier "app.shield.desktop" and certificate leaf = H"'*) ;;
+              *) echo "unexpected designated requirement"; exit 1 ;; esac
+            ln -s /Applications "work-$arch/Applications"
+            hdiutil create -volname Shield -srcfolder "work-$arch" -format UDZO -ov "signed/Shield-mac-$arch.dmg"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: shield-desktop-macOS-signed
+          path: signed/*.dmg
+          if-no-files-found: error
+
+  # Its own job on a fresh runner: the token never shares a machine with npm install scripts or electron-builder,
+  # which could otherwise read it or swap the installers before they are hashed. Releases are never overwritten.
+  publish:
+    needs: [build, sign-mac]
+    # Only the owner's own tag push publishes (tag rulesets aren't enforced on a free private repo)
+    if: startsWith(github.ref, 'refs/tags/desktop-v') && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release on Mseymur/shield-releases
+        working-directory: dist
+        env:  # a fine-grained token with Contents: write on Mseymur/shield-releases only
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          files=(Shield-mac-arm64.dmg Shield-mac-x64.dmg Shield-windows-setup.exe)
+          for f in "${files[@]}"; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          # First-open steps as in desktop/README.md: the landing page doesn't carry them
+          cat > NOTES.md <<'NOTES'
+          Shield's desktop apps aren't signed by Apple or Microsoft; the Mac app carries Shield's own signature, so updates don't ask for your keychain again. Check SHA256SUMS.txt before installing.
+
+          **First open on macOS 15 and later:** open the .dmg and drag Shield into Applications. Open Shield; when macOS says it can't verify the developer, click Done. Then open System Settings → Privacy & Security, scroll to the bottom and click Open Anyway next to "Shield was blocked". You do this once per version. Use the arm64 file on Apple silicon Macs and x64 on Intel Macs.
+
+          **First open on Windows 10 and 11:** run the installer. If SmartScreen says "Windows protected your PC", click More info → Run anyway.
+          NOTES
+          gh release create "$TAG" "${files[@]}" SHA256SUMS.txt --repo Mseymur/shield-releases \
+            --title "Shield desktop ${TAG#desktop-v}" --notes-file NOTES.md

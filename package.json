@@ -1,0 +1,11 @@
+{
+  "name": "shield-app",
+  "version": "1.0.0",
+  "description": "Shield: end-to-end encrypted messaging (React frontend, Flask backend)",
+  "license": "MIT",
+  "engines": {
+    "node": "22.x",
+    "npm": ">=8.0.0"
+  },
+  "private": true
+}

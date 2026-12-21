@@ -1,0 +1,82 @@
+{
+  "name": "shield-desktop",
+  "productName": "Shield",
+  "version": "1.0.14",
+  "description": "Shield desktop app: the bundled web client, talking only to the Shield server",
+  "author": "Shield",
+  "private": true,
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "node scripts/prepare.mjs --dev && electron .",
+    "test": "node --test test/*.test.mjs",
+    "audit": "node scripts/audit.mjs",
+    "dist": "node scripts/prepare.mjs && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "44.9.3",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.64.1"
+  },
+  "build": {
+    "appId": "app.shield.desktop",
+    "productName": "Shield",
+    "directories": {
+      "buildResources": "resources",
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "routing.js",
+      "settings.js",
+      "updates.js",
+      "keychain.js",
+      "preload.js",
+      "build-config.json",
+      "web/**/*"
+    ],
+    "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "loadBrowserProcessSpecificV8Snapshot": false,
+      "grantFileProtocolExtraPrivileges": false,
+      "resetAdHocDarwinSignature": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.social-networking",
+      "artifactName": "Shield-mac-${arch}.${ext}",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Shield-windows-setup.${ext}"
+    },
+    "appx": {
+      "applicationId": "Shield",
+      "displayName": "Shield",
+      "backgroundColor": "transparent"
+    }
+  }
+}

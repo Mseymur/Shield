@@ -1,0 +1,68 @@
+/* Two-factor setup: a vertical stepper. Fields, buttons and .code-display come from components.css. */
+
+.setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.setup-step {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.setup-step-number {
+  display: grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.setup-step-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.setup-step-body h2 {
+  font-size: var(--text-md);
+  line-height: var(--space-6);
+}
+.setup-step-body > p { color: var(--color-text-muted); }
+
+/* QR codes need a light background to scan, so the tile stays light in both themes. */
+.setup-qr {
+  align-self: flex-start;
+  padding: var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius);
+  background: var(--color-mark-tile);
+}
+.setup-qr img { width: 100%; max-width: calc(var(--space-8) * 3); height: auto; }
+
+.setup-manual summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch);
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.setup-manual[open] summary { margin-bottom: var(--space-3); }
+
+.setup-note {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

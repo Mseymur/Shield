@@ -1,0 +1,9 @@
+/* Entry: self-hosted fonts (no third-party requests), then the design system.
+   Null: Geist Mono + Doto. Quiet Room: Atkinson Hyperlegible. Browsers only download the faces in use. */
+@import '@fontsource-variable/geist-mono';
+@import '@fontsource-variable/doto';
+@import '@fontsource-variable/atkinson-hyperlegible-next';
+@import '@fontsource-variable/atkinson-hyperlegible-mono';
+@import './styles/tokens.css';
+@import './styles/base.css';
+@import './styles/components.css';

@@ -1,0 +1,154 @@
+/* Base: reset, document, typography, layout shell. Values come from tokens.css only. */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: var(--leading);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+  padding-left: var(--safe-area-left);
+  padding-right: var(--safe-area-right);
+}
+
+ol, ul { list-style: none; }
+img, svg { display: block; max-width: 100%; }
+input, button, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; touch-action: manipulation; }
+button:disabled { cursor: not-allowed; }
+
+h1, h2, h3, h4 {
+  line-height: var(--leading-tight);
+  font-weight: var(--weight-bold);
+  text-wrap: balance;
+  color: var(--color-text);
+}
+h1 { font-size: var(--text-2xl); }
+h2 { font-size: var(--text-lg); }
+h3 { font-size: var(--text-md); }
+p { max-width: var(--measure); }
+
+a {
+  color: var(--color-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+}
+a:hover { text-decoration-thickness: 2px; }
+
+code, kbd, .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Shell */
+.app-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.content-container {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--total-header-height) + var(--content-spacing)) var(--content-spacing) calc(var(--content-spacing) + var(--safe-area-bottom));
+}
+
+/* Page widths: pages pick one wrapper instead of setting their own max-width. */
+.page, .page-narrow, .page-wide {
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.page { max-width: var(--page); }
+/* backwards, never both: a transform left in place after the animation would trap fixed sheets and dialogs inside */
+.page, .page-narrow, .page-wide { animation: page-in var(--dur) var(--ease-out) backwards; }
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } }
+.list > li { animation: page-in var(--dur) var(--ease-out) backwards; }
+.list > li:nth-child(2) { animation-delay: 30ms; }
+.list > li:nth-child(3) { animation-delay: 60ms; }
+.list > li:nth-child(4) { animation-delay: 90ms; }
+.list > li:nth-child(5) { animation-delay: 120ms; }
+.list > li:nth-child(6) { animation-delay: 150ms; }
+.list > li:nth-child(n+7) { animation-delay: 180ms; }
+@media (prefers-reduced-motion: reduce) {
+  .page, .page-narrow, .page-wide, .list > li { animation: none; }
+}
+.page-narrow { max-width: var(--page-narrow); }
+.page-wide { max-width: var(--page-wide); }
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.page-header p { color: var(--color-text-muted); margin-top: var(--space-1); }
+
+.loading-screen {
+  display: grid;
+  place-items: center;
+  min-height: 60vh;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Inside a chat room on phones the room has its own bar, so the app header steps aside. */
+@media (max-width: 768px) {
+  body.in-room .header { display: none; }
+  body.in-room .content-container { padding: 0; }
+}
+
+@media (max-width: 576px) {
+  h1 { font-size: var(--text-xl); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

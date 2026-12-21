@@ -1,0 +1,84 @@
+/* Account page: layout only. Panels, fields, lists and badges come from components.css. */
+
+.account-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* Larger variant of the shared .avatar for the page header */
+.account-avatar {
+  width: var(--space-8);
+  height: var(--space-8);
+  font-size: var(--text-xl);
+}
+
+.account-muted {
+  color: var(--color-text-muted);
+}
+.account-header .account-muted {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.account-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* Label / value pairs */
+.account-info {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-3) var(--space-5);
+}
+.account-info dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.account-info dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* History rows sit flush with the panel edges */
+.account-history {
+  margin-inline: calc(var(--space-5) * -1);
+  border-top: var(--border);
+}
+.account-history .list-row {
+  padding-inline: var(--space-5);
+}
+
+@media (max-width: 576px) {
+  .account-info {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+  .account-info dd + dt {
+    margin-top: var(--space-3);
+  }
+}
+
+/* ---------- Account hub: who you are, then short lists (Profile.js SECTIONS) ---------- */
+.account-hero { display: grid; justify-items: center; gap: var(--space-2); padding-block: var(--space-4) var(--space-2); text-align: center; }
+.account-hero .account-hero-avatar { width: 96px; height: 96px; padding: 12px; }
+.account-hero h1 { font-size: var(--text-xl); overflow-wrap: anywhere; }
+.account-group { display: flex; flex-direction: column; gap: var(--space-2); }
+
+/* ---------- A section on its own page ---------- */
+.account-subpage-bar { display: flex; align-items: center; gap: var(--space-2); margin-left: calc(-1 * var(--space-2)); }
+.account-subpage-bar h1 { font-size: var(--text-xl); }
+/* The page heading names the panel, so the panel's own title steps back for screen readers only */
+.account-subpage .panel-title:first-child, .account-subpage .account-panel-head .panel-title {
+  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}

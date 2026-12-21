@@ -1,0 +1,569 @@
+/* Chat room: layout only. Buttons, fields, sheets, list rows and badges come from components.css. */
+
+/* Desktop: a rounded surface below the app header. Phones: full screen (base.css hides the header). */
+.room {
+  width: 100%;
+  max-width: var(--page);
+  margin: 0 auto;
+  height: calc(100vh - var(--total-header-height) - 2 * var(--content-spacing));
+  height: calc(100dvh - var(--total-header-height) - 2 * var(--content-spacing));
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border: var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.room-loading {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+
+/* ---------- Bar ---------- */
+.room-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-bottom: var(--border);
+  background: var(--color-surface);
+}
+.room-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Header: [←] [pattern] name / one subtitle line, as in Telegram and WhatsApp; the whole heading opens chat info */
+.room-heading { position: relative; flex-direction: row; align-items: center; gap: var(--space-3); }
+.room-avatar { flex: none; width: 36px; height: 36px; }
+.room-heading-text { min-width: 0; display: flex; flex-direction: column; }
+.room-meta.room-subtitle { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-subtitle > span + span { margin-left: var(--space-1); }
+.room-subtitle svg { margin-right: var(--space-1); }
+.room-verified { color: var(--color-success); }
+.room-subtitle > span + .room-subtitle-timer::before { content: "·" / ""; margin-right: var(--space-1); }
+.room-requests { flex: none; }
+.room-heading-hit { position: absolute; inset: -4px; z-index: 1; border: 0; border-radius: var(--radius); background: none; cursor: pointer; }
+.room-heading-hit:hover { background: var(--color-surface-2); opacity: 0.4; }
+.room-heading-hit:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.room-title {
+  font-size: var(--text-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.room-actions {
+  flex: none;
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* ---------- Messages ---------- */
+.room-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-4) var(--space-4);
+  background: var(--color-bg);
+}
+.room-empty { margin-block: auto; }
+/* Where unread messages start, as it was when the chat opened */
+.message-new-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: none;
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text);
+}
+.message-new-divider::before, .message-new-divider::after { content: ""; flex: 1; border-top: 1px solid var(--color-line); }
+.message-new-divider span::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-danger-fill); /* a dot, Null's one use of red */
+  vertical-align: 1px;
+}
+/* Jump to latest: floats at the bottom of the history while you read older messages; red count of new ones */
+.room-jump {
+  position: sticky;
+  bottom: var(--space-2);
+  align-self: flex-end;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--touch);
+  height: var(--touch);
+  margin-top: calc(-1 * var(--touch));
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  cursor: pointer;
+  animation: menu-in var(--dur-fast) var(--ease-out);
+}
+.room-jump-count {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  min-width: 1.6em;
+  min-height: 1.6em;
+  padding: 0 0.45em;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-danger-fill);
+  color: var(--color-on-danger-fill);
+  font: 600 var(--text-xs)/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+/* Under a pinned note, older messages fade as they scroll up rather than being cut at its edge */
+.room-legacy-note + .room-messages, .room-legacy-note + .room-legacy-note + .room-messages,
+.message-notice-pill + .room-messages {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--space-5));
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--space-5));
+}
+
+.message-group {
+  display: flex;
+  flex-direction: column;
+}
+.message-date {
+  align-self: center;
+  max-width: none;
+  margin-top: var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* Older server-encrypted chats: read-only notice above the history */
+.room-legacy-note {
+  margin: var(--space-3) var(--space-3) 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-surface-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.room-security-alert {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+/* Membership events: out of band, never a bubble, so no user-typed message can imitate one */
+.message-system {
+  align-self: center;
+  display: block; /* flows as one line of text, so the time follows the words instead of forming its own column */
+  max-width: 90%;
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+  text-align: center;
+  text-wrap: balance;
+}
+.message-system > .svg-inline--fa { display: inline-block; vertical-align: -0.125em; margin-right: var(--space-2); }
+.message-system .btn-link { margin-left: var(--space-2); }
+.message-system .message-time { margin: 0 0 0 var(--space-2); white-space: nowrap; font-size: var(--text-xs); }
+
+/* Same sender in a row sits tight; a new sender gets more air. */
+.message {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+}
+.message.is-continued { margin-top: var(--space-1); }
+.message-own { flex-direction: row-reverse; }
+
+.message-bubble {
+  max-width: 78%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-bubble);
+  background: var(--color-surface);
+  border: var(--border);
+  color: var(--color-text);
+}
+.message-own .message-bubble {
+  background: var(--color-own-bubble);
+  border-color: var(--color-own-bubble);
+  color: var(--color-on-own-bubble);
+}
+
+.message-sender {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--color-text-muted);
+}
+.message-text {
+  font-size: var(--text-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.message-time {
+  align-self: flex-end;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.message-own .message-time {
+  color: inherit;
+  opacity: 0.8;
+}
+.message-time .svg-inline--fa { margin-right: var(--space-1); }
+
+/* A deleted message's placeholder, or a blocked sender's hidden message */
+.message-deleted { color: var(--color-text-muted); }
+.message-own .message-deleted { color: inherit; opacity: 0.8; }
+
+/* Scam caution under an incoming message: a nudge, never a block */
+.message-caution {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--color-warning-soft);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+.message-caution .svg-inline--fa { color: var(--color-warning); margin-top: 2px; flex: none; }
+
+/* Message actions: a real button for keyboards and screen readers. On a mouse it appears on hover or focus; on
+   touch screens long-press opens the menu, so the button is visually hidden (still reachable) until focused. */
+.message-actions {
+  flex: none;
+  color: var(--color-text-muted);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.message:hover .message-actions,
+.message:focus-within .message-actions,
+.message-actions:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .message-actions:not(:focus-visible) {
+    position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+/* Long-press opens the menu, not iOS's text callout; Copy lives in the menu */
+.message-bubble { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* Arrow keys move between messages: the focused one is ringed at its bubble */
+.message { position: relative; outline: none; }
+.message:focus-visible .message-bubble { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* Groups: the sender's pattern on the first bubble of a run; later bubbles line up beside it */
+.message-avatar { flex: none; align-self: flex-end; width: 28px; height: 28px; }
+.message-group:has(.message-avatar) .message:not(.message-own):not(:has(.message-avatar)) { padding-left: calc(28px + var(--space-1)); }
+
+/* Encryption notice: the first line of a chat, centred, never a bubble */
+.message-notice {
+  align-self: center;
+  display: flex;
+  gap: var(--space-2);
+  max-width: min(36rem, 92%);
+  margin: var(--space-3) auto var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.message-notice strong { color: var(--color-text); font-weight: var(--weight-medium); }
+.message-notice p { color: var(--color-text); }
+/* What the server still sees: present, but quieter than the promise */
+.message-notice-muted { display: block; margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted); }
+.message-notice .svg-inline--fa { flex: none; margin-top: 3px; color: var(--color-text); }
+.message-notice-older { flex: none; box-shadow: inset 0 0 0 1px var(--color-line); background: none; border: 1px dashed var(--color-line); }
+/* Above the history it belongs to the chat's top, so it spans the same width as the header bar */
+.room > .message-notice-pill { align-self: center; margin-inline: var(--space-2); }
+
+/* "View safety number" inside a new-device line: a real target, quiet text */
+.message-system .btn-link { color: var(--color-text); font-weight: var(--weight-medium); min-height: 32px; }
+
+/* ---------- Composer ---------- */
+.room-composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-top: var(--border);
+  background: var(--color-surface);
+}
+.room-input {
+  flex: 1;
+  resize: none;
+  overflow-y: auto;
+  line-height: var(--leading);
+  /* About five lines, then it scrolls. */
+  max-height: calc(5 * var(--text-md) * var(--leading) + 2 * var(--space-3));
+}
+/* ---------- Sheets ---------- */
+.room-members .list-row { padding-inline: 0; }
+.room-member-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.room-member-code {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.room-member-code .badge,
+.room-member-code .btn { align-self: flex-start; }
+.room-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.room-request { flex-wrap: wrap; }
+/* Who is asking matters more than one tidy line: let the name wrap instead of truncating */
+.room-request .list-row-title { white-space: normal; }
+/* Text keeps a readable width; on phones the buttons drop to their own line instead of crushing it */
+.room-request .list-row-main { flex: 1 1 12rem; }
+.room-request-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* ---------- Phones: fill the screen and clear the notch and home indicator ---------- */
+@media (max-width: 768px) {
+  .room {
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+  .room-bar { padding-top: calc(var(--space-2) + var(--safe-area-top)); }
+  .room-composer { padding-bottom: calc(var(--space-3) + var(--safe-area-bottom)); }
+}
+
+.room-danger {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: var(--border);
+}
+
+/* ---------- Null: bar and composer float as glass over the conversation (iOS 26) ----------
+   The messages scroll beneath them, so the list is padded by each bar's footprint.
+   ponytail: fixed footprints; a bar that wraps to three lines would cover the first message's top edge. */
+[data-brand="null"] .room {
+  --room-bar-space: calc(var(--space-8) + var(--space-7) + var(--space-2)); /* the bar runs to three lines: title, members, badge */
+  --room-composer-space: calc(var(--space-8) + var(--space-5));
+  position: relative;
+  background: var(--color-bg);
+}
+[data-brand="null"] .room-bar {
+  position: absolute;
+  z-index: 2;
+  top: var(--space-2);
+  left: var(--space-2);
+  right: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 1px 0 var(--color-glass-edge), 0 0 0 1px var(--color-line);
+}
+[data-brand="null"] .room-bar + .room-messages { padding-top: var(--room-bar-measured, var(--room-bar-space)); }
+[data-brand="null"] .room-bar + :not(.room-messages) { margin-top: var(--room-bar-measured, var(--room-bar-space)); }
+[data-brand="null"] .room-messages { padding-bottom: var(--room-composer-measured, var(--room-composer-space)); background: transparent; }
+[data-brand="null"] .room-composer {
+  position: absolute;
+  z-index: 2;
+  bottom: var(--space-2);
+  left: var(--space-2);
+  right: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 1px 0 var(--color-glass-edge), 0 0 0 1px var(--color-line);
+}
+[data-brand="null"] .room-input { border-color: transparent; background: transparent; box-shadow: none; }
+[data-brand="null"] .room-input:focus { border-color: transparent; box-shadow: none; }
+[data-brand="null"] .room-composer:focus-within { box-shadow: inset 0 1px 0 var(--color-glass-edge), 0 0 0 2px var(--color-focus); }
+/* Bubbles are content: solid, never glass. Tighten the tail corner on the sender's side. */
+[data-brand="null"] .message-own .message-bubble { border-bottom-right-radius: var(--radius-sm); }
+[data-brand="null"] .message:not(.message-own) .message-bubble { border-color: transparent; border-bottom-left-radius: var(--radius-sm); }
+[data-brand="null"] .message-time { font-family: var(--font-mono); }
+@media (prefers-reduced-transparency: reduce) {
+  [data-brand="null"] .room-bar,
+  [data-brand="null"] .room-composer { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--color-surface); }
+}
+@media (max-width: 768px) {
+  [data-brand="null"] .room-bar { top: calc(var(--space-2) + var(--safe-area-top)); padding-top: var(--space-1); }
+  [data-brand="null"] .room-bar + .room-messages { padding-top: var(--room-bar-measured, calc(var(--room-bar-space) + var(--safe-area-top))); }
+  [data-brand="null"] .room-bar + :not(.room-messages) { margin-top: var(--room-bar-measured, calc(var(--room-bar-space) + var(--safe-area-top))); }
+  [data-brand="null"] .room-messages { padding-bottom: var(--room-composer-measured, calc(var(--room-composer-space) + var(--safe-area-bottom))); }
+  [data-brand="null"] .room-composer { bottom: calc(var(--space-2) + var(--safe-area-bottom)); padding-bottom: var(--space-1); }
+}
+
+/* Older chats: why you can't type, in the composer's place */
+.room-readonly {
+  flex: none;
+  max-width: none;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--border);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+[data-brand="null"] .room-readonly {
+  position: absolute;
+  z-index: 2;
+  bottom: var(--space-2);
+  left: var(--space-2);
+  right: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-line);
+}
+@media (max-width: 768px) {
+  [data-brand="null"] .room-readonly { bottom: calc(var(--space-2) + var(--safe-area-bottom)); }
+}
+
+/* Stacked choices (delete for everyone / for me / cancel), as on phones */
+/* Which message the menu acts on: one muted line */
+.message-menu-quote { margin-top: calc(var(--space-2) * -1); font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-note-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
+
+/* A chat name this device's own rules flag (it may imitate Shield or mix lookalike letters) */
+.room-name-warning { color: var(--color-warning); align-items: baseline; flex-wrap: nowrap; }
+.room-name-warning .svg-inline--fa { flex: none; }
+.room-title.name-hidden { color: var(--color-text-muted); }
+/* Full join code: the name key after the dot is long; keep it readable and set apart */
+.code-display > span:has(.code-key) { white-space: nowrap; }
+.code-display .code-key { display: block; white-space: normal; word-break: break-all; color: var(--color-text-muted); font-size: 0.78em; letter-spacing: 0; }
+
+/* The chat's encryption state: one centred pill, the notice behind it (MessageList EncryptionPill) */
+.message-notice-pill {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  margin: var(--space-2) auto var(--space-3);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.message-notice-pill:hover { color: var(--color-text); }
+.message-notice-pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.message-notice-pill-chevron { font-size: 0.8em; }
+/* Not encrypted: amber and dashed, a warning sign, never the lock */
+.message-notice-pill.is-warning { background: none; color: var(--color-warning); box-shadow: inset 0 0 0 1px currentColor; border: 1px dashed transparent; }
+.sheet .message-notice { margin: 0; max-width: none; }
+
+/* ---------- Photos (MediaBubble.js) ---------- */
+/* A photo message has no frame: the photo is the bubble, the time sits on a dark pill over its corner */
+.message-bubble.is-photo, .message-own .message-bubble.is-photo { position: relative; padding: 0; background: none; border: 0; }
+.is-photo .message-sender { padding: 0 var(--space-2); }
+.is-photo .message-time, .message-own .is-photo .message-time {
+  position: absolute; right: var(--space-2); bottom: var(--space-2); padding: 2px var(--space-2);
+  border-radius: var(--radius-pill); background: rgba(0, 0, 0, 0.6); color: #fff; opacity: 1;
+}
+.media-bubble {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-bubble);
+  overflow: hidden;
+  background: var(--color-surface-2);
+  cursor: zoom-in;
+}
+.media-bubble:disabled { cursor: default; }
+.media-bubble img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.media-thumb { filter: blur(12px); transform: scale(1.1); } /* the 32px thumbnail, softened until the photo arrives */
+.media-full { animation: fade-in var(--dur) var(--ease-out); }
+.media-loading { position: absolute; top: 50%; left: 50%; margin: -14px 0 0 -14px; }
+.media-gone {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-3);
+  background: color-mix(in srgb, var(--color-surface) 70%, transparent); color: var(--color-text-muted); font-size: var(--text-sm);
+}
+.media-bubble:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+.photo-viewer {
+  position: fixed; inset: 0; z-index: var(--z-toast); display: grid; place-items: center; padding: var(--space-5);
+  background: rgba(0, 0, 0, 0.92); cursor: zoom-out; animation: fade-in var(--dur) var(--ease-out);
+}
+.photo-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radius); }
+.photo-viewer-close { position: absolute; top: calc(var(--space-3) + var(--safe-area-top)); right: var(--space-3); color: #fff; }
+
+/* Composer: the attach button on the left, and the chosen photo above the field until it's sent */
+.room-composer { flex-wrap: wrap; }
+.room-attach { flex: none; color: var(--color-text-muted); }
+.room-attach:hover:not(:disabled) { color: var(--color-text); }
+.room-photo-preview { position: relative; flex-basis: 100%; order: -1; display: flex; align-items: flex-start; gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) 0; }
+.room-photo-preview img { width: 72px; height: 72px; object-fit: cover; border-radius: var(--radius); }
+
+/* Votes to remove someone: compact cards above the history, for everyone but the person concerned */
+.removal-votes { flex: none; display: grid; gap: var(--space-2); margin: 0 var(--space-2) var(--space-2); }
+.removal-vote { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius); background: var(--color-surface-2); font-size: var(--text-sm); }
+.removal-vote p { flex: 1 1 16rem; margin: 0; }
+.removal-vote-actions { display: flex; gap: var(--space-2); }
+.room-photo-error { flex-basis: 100%; order: -1; margin: 0; padding: var(--space-2) var(--space-3) 0; font-size: var(--text-sm); color: var(--color-danger); }
+
+/* ---------- Files (FileBubble.js, and the composer's chosen file) ---------- */
+.file-bubble { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2) var(--space-3);
+  min-width: min(16rem, 100%); }
+.file-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius);
+  background: var(--color-surface-2); color: var(--color-text-muted); }
+.message-own .file-icon { background: rgba(0, 0, 0, 0.08); color: inherit; }
+.file-main { display: grid; min-width: 0; }
+.file-name { font-size: var(--text-md); overflow-wrap: anywhere; }
+.file-size { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.message-own .file-size, .message-own .file-note { color: inherit; opacity: 0.8; }
+.file-download { grid-column: 1 / -1; justify-self: start; }
+.file-note { grid-column: 1 / -1; margin: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.room-file-preview { align-items: center; }
+.room-file-preview .file-main { flex: 1; }
+.message-own .file-download, .message-own .file-download:hover { background: transparent; color: inherit; border-color: currentColor; }
