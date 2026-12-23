@@ -146,3 +146,16 @@ def test_wrong_passwords_choosing_password_unlock_count_toward_signing_out():
 def test_new_accounts_lock_after_five_idle_minutes():
     signup_v2('idle5')
     assert sql("SELECT autolock_minutes FROM users WHERE username = 'idle5'")[0][0] == 5
+
+
+def test_capitals_neither_reveal_an_account_nor_keep_its_owner_out():
+    from test_security import AUTH, code_for, register
+    _, secret = register('Alice')
+    salt = lambda name: Chat.app.test_client().post(PARAMS, json={'username': name}).get_json()['salt']  # noqa: E731
+    assert salt('Alice') == salt('alice') == salt('ALICE')
+    assert salt('Zorro') == salt('zorro') != salt('alice')
+    register('kim')
+    assert salt('\u212aim') == salt('\u212aIM')  # the Kelvin sign: a k to Python, not always to Postgres
+    assert salt('\u212aim') != salt('kim')
+    r = Chat.app.test_client().post('/login', data={'username': 'alice', 'auth': AUTH, 'totp_code': code_for(secret, 1)})
+    assert r.status_code == 200 and r.get_json()['username'] == 'Alice', r.get_json()

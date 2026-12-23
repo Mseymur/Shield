@@ -21,6 +21,7 @@ from security import is_ip_rate_limited, is_network_rate_limited, json_body, req
 bp = Blueprint('account_keys', __name__)
 
 KDF = {'N': 2 ** 16, 'r': 8, 'p': 1}  # devices refuse anything weaker (frontend/src/e2ee/accountKey.js KDF_FLOOR)
+USERNAME_PATTERN = re.compile(r'^[A-Za-z0-9_.-]{3,32}$')
 AUTH = re.compile(r'^[0-9a-f]{64}$')
 SALT_BYTES = 16
 PUBLIC_KEY_BYTES = 32
@@ -77,8 +78,13 @@ def sign_in_params():
         return too_many_requests()
     username = json_body().get('username')
     username = username.strip() if isinstance(username, str) else ''
+    if not USERNAME_PATTERN.match(username):  # also: other scripts' letters lowercase differently here and in Postgres
+        return jsonify({'version': 2, 'salt': fake_salt(username), 'kdf': KDF})
     with db() as cur:
-        cur.execute('SELECT kdf_version, kdf_salt FROM users WHERE username = %s', (username,))
+        # Any capitalisation, like sign-in and like fake_salt: if only the exact one found the account, asking for both
+        # "Alice" and "alice" would tell a real account from a made-up one
+        cur.execute('''SELECT kdf_version, kdf_salt FROM users WHERE lower(username) = lower(%s)
+                       ORDER BY username = %s DESC LIMIT 1''', (username, username))
         user = cur.fetchone()
     real = user and user['kdf_version'] == 2 and user['kdf_salt']
     return jsonify({'version': 2, 'salt': user['kdf_salt'] if real else fake_salt(username), 'kdf': KDF})

@@ -4,7 +4,6 @@ import io
 import ipaddress
 import logging
 import os
-import re
 import secrets
 import time
 
@@ -21,13 +20,12 @@ from keys import is_sealed, open_totp_secret, seal_totp_secret
 from security import (client_ip, end_session, is_ip_rate_limited, is_network_rate_limited, is_rate_limited,
                       network_bucket, require_login, revoke_other_sessions, start_session, too_many_requests, verify_totp)
 
-from account_keys import change_auth, hash_auth, valid_auth, valid_salt
+from account_keys import USERNAME_PATTERN, change_auth, hash_auth, valid_auth, valid_salt
 from account_keys import check_auth as auth_matches
 
 bp = Blueprint('auth', __name__)
 log = logging.getLogger(__name__)
 
-USERNAME_PATTERN = re.compile(r'^[A-Za-z0-9_.-]{3,32}$')
 TOTP_CODE_LENGTH = 6
 LOGIN_HISTORY_LIMIT = 50
 MAX_USER_AGENT_LENGTH = 512
@@ -130,8 +128,8 @@ def login():
     with db() as cur:
         cur.execute('''
             SELECT id, username, password, totp_secret, totp_verified, last_totp_step, kdf_version
-            FROM users WHERE username = %s
-        ''', (username,))
+            FROM users WHERE lower(username) = lower(%s) ORDER BY username = %s DESC LIMIT 1
+        ''', (username, username))
         user = cur.fetchone()
     known = bool(user) and user['kdf_version'] == 2
     password_ok = auth_matches(user['password'] if known else DUMMY_AUTH_HASH, auth) and known
