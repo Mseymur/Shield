@@ -46,7 +46,7 @@ You are responsible for:
 ## How Shield works (things you're agreeing to)
 
 - One signed-in device at a time. Signing in on one device signs you out on the other.
-- Sessions end after 30 idle minutes, and after 30 days at most.
+- Sessions end 30 minutes after Shield last contacted the server, and after 30 days at most. An open chat list or notifications keep contacting it.
 - When an account is deleted, its username is retired, so nobody can sign up with it again.
 - If you choose "delete my account if I'm away", we erase your account after that many days without use.
 - In the desktop apps, passkeys and security keys open your browser for a moment.

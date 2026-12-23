@@ -55,9 +55,9 @@ Your full IP address reaches the server, as with any website. Shield doesn't kee
 
 ## Cookies and storage on your device
 
-Shield sets one cookie: a signed session cookie that keeps you signed in. It is strictly necessary. It is HttpOnly and secure, expires after 30 idle minutes, and holds your user id, username and a session id, plus, briefly, an id for a pending sign-up or passkey check.
+Shield sets one cookie: a signed session cookie that keeps you signed in. It is strictly necessary. It is HttpOnly and secure, expires 30 minutes after Shield last contacted the server (an open chat list or notifications keep contacting it), and holds your user id, username and a session id, plus, briefly, an id for a pending sign-up or passkey check.
 
-Your browser (or the desktop app) also stores, on your device only: your encryption keys and message history, a few display settings, whether you want notifications, and the time of your last activity (for auto-lock). Shield encrypts the keys and history with a key that only your password opens. Some details stay readable: chat and message numbers, the account numbers of people in your chats, which chats you pinned, setting names, display settings and the activity time. This protects copied files and a locked Shield. It doesn't protect you from someone using your device while Shield is open and unlocked, or from someone who knows your password.
+Your browser (or the desktop app) also stores, on your device only: your encryption keys and message history, a few display settings, whether you want notifications, and the time of your last activity (for auto-lock). Shield encrypts the keys and history with a key that only your password opens. Some details stay readable: chat and message numbers, the account numbers of people in your chats, which chats you pinned, setting names, display settings, whether you want notifications, and the activity time. This protects copied files and a locked Shield. It doesn't protect you from someone using your device while Shield is open and unlocked, or from someone who knows your password.
 
 We use no analytics, advertising or tracking. The web app loads its scripts and fonts only from Shield's own server, and its security policy blocks connections to anywhere else.
 
@@ -73,7 +73,7 @@ If a host, a court or an authority compels us, we can only hand over what we hav
 
 ## Desktop apps
 
-The macOS and Windows apps use the same server, store the same data, and contact nothing but Shield's server. They keep your session cookie in your system's encrypted store (Keychain or DPAPI). Builds aren't code-signed yet.
+The macOS and Windows apps use the same server, store the same data, and contact nothing but Shield's server. They keep your session cookie in your system's encrypted store (Keychain or DPAPI). To use a passkey or security key, they open Shield's website in your browser, and the answer goes straight back to the app on the same computer. Your browser's history keeps that page's address, which can include your username when you add a key. Builds aren't code-signed yet.
 
 ## Your controls
 
