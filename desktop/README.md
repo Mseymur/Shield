@@ -67,17 +67,18 @@ node scripts/prepare.mjs --dev && node test/e2e.mjs
 
 CI runs it on every push.
 
-**Release builds.** Run the **Desktop apps** workflow by hand, or push a `desktop-vX.Y.Z` tag. It needs the
-repository variable `SHIELD_SERVER_URL`, and uploads the `.dmg` files (arm64, x64) and the Windows installer as
-artifacts.
+**Release builds.** `scripts/release.sh` builds the Mac apps (arm64, x64) and the Windows installer on a Mac. See below.
 
 ## Releasing
 
-1. Set `version` in `desktop/package.json` to the new version, commit, and push the tag `desktop-v<version>`. A tag
-   build fails if the two differ (update checks compare them). A pushed tag is never moved: use the next version.
-2. The tag builds the apps. Without the `RELEASES_TOKEN` secret the publish job fails; then publish by hand:
-   `gh run download <run>` and `gh release create desktop-v<version> …` on Mseymur/shield-releases with the three
-   files, `SHA256SUMS.txt` and the first-open notes from `.github/workflows/desktop.yml`.
+The apps live on releases: first on the tag's release in this repository, then on Mseymur/shield-releases, where people
+download them. GitHub Actions only signs the Mac apps (the key is a secret there) and opens the Windows app once.
+
+1. Set `version` in `desktop/package.json` to the new version, commit, and push the tag `desktop-v<version>`. The build
+   stops if the two differ (update checks compare them). A pushed tag is never moved: use the next version.
+2. `SHIELD_SERVER_URL=https://… scripts/release.sh build desktop-v<version>` builds from the pushed tag and puts the apps
+   on its release. That starts the **Desktop apps** workflow. Once it's green,
+   `scripts/release.sh publish desktop-v<version>` copies them to the downloads page with `SHA256SUMS.txt`.
 3. Then set `DESKTOP_LATEST` in `client_policy.py` to the new version (`DESKTOP_MINIMUM` too when older apps must
    stop) and deploy.
 
@@ -90,7 +91,7 @@ a server they can't talk to and show only generic errors (this happened with 1.0
 
 | Platform | Free option | Result |
 |---|---|---|
-| Windows | **Microsoft Store.** Individual developer accounts are free (ID check). Register at Partner Center, reserve the name "Shield", then set the repository variables `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER` and `MSIX_PUBLISHER_DISPLAY_NAME` from *Product identity*. The workflow then also builds an `.appx` to upload. | Microsoft signs it: no SmartScreen warning, and Store updates. |
+| Windows | **Microsoft Store.** Individual developer accounts are free (ID check). Register at Partner Center, reserve the name "Shield", then on Windows run `npx electron-builder --win appx --publish never` with `-c.appx.identityName=`, `-c.appx.publisher=` and `-c.appx.publisherDisplayName=` set from *Product identity*, and upload the `.appx`. | Microsoft signs it: no SmartScreen warning, and Store updates. |
 | Windows | SignPath Foundation | Free only for open-source projects with an OSI license and a public repository, which Shield currently isn't. |
 | macOS | None. Notarization requires the paid Apple Developer Program. | The app is ad-hoc signed (so Apple-silicon Macs run it), with the one-time "Open Anyway" step above. |
 
