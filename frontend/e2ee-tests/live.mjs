@@ -90,19 +90,24 @@ export async function logIn(b, account, offset = 1) {
   assert.ok(r.success, JSON.stringify(r));
 }
 
+const SERVER_START_MS = 60_000; // a busy CI machine starting several servers at once needs more than 10 seconds
+
 /** Starts Flask on a random port; returns a function that stops it. */
 export async function startServer() {
   const fernetKey = `${randomBytes(32).toString('base64url')}=`;
   const server = spawn(process.env.SHIELD_PYTHON || 'python3',
     ['-c', `import Chat; Chat.app.run(host='127.0.0.1', port=${PORT})`],
     { cwd: REPO, env: { ...process.env, DATABASE_URL: DB, SECRET_KEY: 'e2ee-test', MASTER_KEY: fernetKey, FLASK_ENV: 'development',
-      TRUST_X_REAL_IP: '1' }, stdio: 'ignore' });
-  for (let i = 0; i < 100; i += 1) {
+      TRUST_X_REAL_IP: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let log = '';
+  server.stderr.on('data', (chunk) => { log = (log + chunk).slice(-4000); }); // read always, or a full pipe stops Flask
+  const deadline = Date.now() + SERVER_START_MS;
+  while (Date.now() < deadline && server.exitCode === null) {
     try {
       if ((await fetch(`${BASE}/api/e2ee/server-key`)).ok) return () => server.kill();
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 100));
   }
   server.kill();
-  throw new Error('Flask did not start');
+  throw new Error(`Flask did not start (exit code ${server.exitCode}):\n${log}`);
 }

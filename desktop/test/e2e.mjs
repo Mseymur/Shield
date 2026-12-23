@@ -43,6 +43,8 @@ try {
   await page.getByRole('heading', { name: 'Sign in' }).waitFor({ timeout: 5_000 });
 
   await page.getByRole('link', { name: 'Create account' }).first().click();
+  // The sign-in page, which also has a Username field, stays up until the sign-up page has loaded
+  await page.getByRole('heading', { name: 'Create your account' }).waitFor();
   const username = `desk${crypto.randomInt(1e6)}`;
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -84,7 +86,9 @@ try {
   await page.waitForTimeout(300);
   assert.deepEqual(await app.evaluate(() => globalThis.linkPrompts), ['Open this link in your browser?']);
 
-  // Screen security: on from the first frame; turning it off needs the native confirm (Cancel keeps it on)
+  // Screen security: on from the first frame; turning it off needs the native confirm (Cancel keeps it on).
+  // Linux, where CI runs, has no window protection (Electron: macOS and Windows only): the setting is checked there,
+  // and the window itself on the systems Shield ships for.
   const screen = await app.evaluate(async ({ BrowserWindow, Menu, dialog, app: electronApp }) => {
     const fs = process.getBuiltinModule('node:fs');
     const path = process.getBuiltinModule('node:path');
@@ -104,12 +108,14 @@ try {
     result.asked = asked;
     return result;
   });
+  const canProtect = process.platform !== 'linux';
+  const on = { checked: true, protectedWindow: canProtect };
   assert.deepEqual(screen, {
-    initial: { checked: true, protectedWindow: true },
-    afterCancel: { checked: true, protectedWindow: true },
+    initial: on,
+    afterCancel: on,
     afterConfirm: { checked: false, protectedWindow: false },
     saved: '{"screenSecurity":false}\n',
-    turnedBackOn: { checked: true, protectedWindow: true },
+    turnedBackOn: on,
     asked: ['Turn off screen security?', 'Turn off screen security?'],
   });
 
