@@ -130,6 +130,13 @@ def test_the_migration_counts_the_owners_epochs_like_the_server_does():
     laptop = device(alice, 'alice-laptop')
     assert alice.post(url, json={'epoch': 2, 'commit': public_commit(chat['id'], 2), 'external': True,
                                  'device_id': laptop['device_id']}).status_code == 200
+    # Rows no released server would store, but a script that runs at start-up must not stop on one
+    for data in ('AAAA', 'x', '', 'not base64!'):
+        sql('''INSERT INTO mls_messages (chat_id, epoch, kind, data, sender_user_id)
+               SELECT chat_id, 0, 'application', %s, user1_id FROM chats''', (data,))
+    sql("DELETE FROM mls_messages WHERE kind = 'commit' AND epoch = 0")
+    sql('''INSERT INTO mls_messages (chat_id, epoch, kind, data, sender_user_id)
+           SELECT chat_id, 0, 'commit', 'AAAA', user1_id FROM chats''')
     live = sql('SELECT owner_epoch FROM chats')
     script = (Path(__file__).parent.parent / 'migrations/028_repair_and_limits.sql').read_text()
     sql('UPDATE chats SET owner_epoch = 0')

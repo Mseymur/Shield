@@ -7,7 +7,9 @@ UPDATE chats c SET owner_epoch = p.epoch FROM (
     SELECT m.chat_id, MAX(m.epoch + CASE WHEN m.kind = 'commit' THEN 1 ELSE 0 END) AS epoch
     FROM mls_messages m JOIN chats o ON o.chat_id = m.chat_id AND o.user1_id = m.sender_user_id
     -- not a device joining from outside (an MLS public message), as in e2ee.py _owner_reached
-    WHERE m.kind <> 'commit' OR get_byte(decode(left(m.data, 8), 'base64'), 3) <> 1
+    -- CASE, because only it promises the order: decoding anything malformed would stop the server from starting
+    WHERE CASE WHEN m.kind = 'commit' AND m.data ~ '^[A-Za-z0-9+/]{8}'
+               THEN get_byte(decode(left(m.data, 8), 'base64'), 3) <> 1 ELSE TRUE END
     GROUP BY m.chat_id) p
 WHERE p.chat_id = c.chat_id;
 -- Who a commit let in, so that undoing it takes them off the member list again

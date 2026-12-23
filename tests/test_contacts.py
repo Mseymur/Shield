@@ -252,6 +252,9 @@ def test_blocks_stay_private_in_a_direct_chat():
     sql("UPDATE mls_messages SET created_at = now() - interval '1 hour' WHERE NOT only_for_sender")
     sql("INSERT INTO mls_messages (chat_id, epoch, kind, data, created_at) VALUES (%s, 0, 'application', 'x', now() - interval '1 minute')", (other['id'],))
     assert bob.get('/api/chats').get_json()['chats'][0]['id'] == chat['id']  # his list moved when he wrote
+    sql("UPDATE chats SET user1_id = %s WHERE chat_id = %s", (alice_id, other['id']))
+    assert alice.get('/api/chats').get_json()['chats'][0]['id'] == other['id']  # hers didn't
+    sql("UPDATE chats SET user1_id = %s WHERE chat_id = %s", (bob_id, other['id']))
     assert alice.post(f'{url}/{held}/delete').get_json() == {'success': True}  # like an id that doesn't exist...
     assert held in seen_by(bob)[0]  # ...and it stays
     for _ in range(2):
