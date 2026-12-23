@@ -90,6 +90,7 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.appx
           if-no-files-found: error
+          retention-days: 3  # published from here within the hour; kept 90 days, they filled GitHub's free storage
 
   # Signs the Mac apps with Shield's own certificate, so the keychain recognises every version as the same app and
   # stops asking about "Shield Safe Storage" after updates. Its own fresh runner, like publish: anyone holding this
@@ -146,6 +147,7 @@ jobs:
           name: shield-desktop-macOS-signed
           path: signed/*.dmg
           if-no-files-found: error
+          retention-days: 3  # published from here within the hour; kept 90 days, they filled GitHub's free storage
 
   # Its own job on a fresh runner: the token never shares a machine with npm install scripts or electron-builder,
   # which could otherwise read it or swap the installers before they are hashed. Releases are never overwritten.
