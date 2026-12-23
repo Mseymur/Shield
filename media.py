@@ -72,7 +72,7 @@ def upload(user_id, chat_id):
         chat = _member_chat(cur, chat_id, user_id)
         device_id = chat and _device_param(cur, user_id)
         if not device_id:
-            return _error('Chat not found', 404)
+            return _error('Chat not found', 404, code='no_chat')
         if is_rate_limited(f'media-upload-user:{user_id}', UPLOADS_PER_HOUR, HOUR_SECONDS):
             return too_many_requests()
         cur.execute('SELECT pg_advisory_xact_lock(%s)', (UPLOAD_LOCK_ID,))  # one at a time, or two could both see room

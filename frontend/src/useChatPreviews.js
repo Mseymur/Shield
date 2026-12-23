@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { rowSummary } from './components/chatPreview';
 
+const REREAD_MS = 10 * 1000;
+
 /**
  * Chat-list previews as this device can show them: { [chatId]: { text, at, unread } | null }. Rows are read from the
  * messages this device holds, at once; then only chats the server says have something new for this device are
@@ -23,15 +25,20 @@ export function useChatPreviews(client, chats, me, blockedIds) {
       let fetched = false;
       for (const chat of e2ee) {
         if (ignore) return;
-        // ponytail: one sync per changed chat per list poll; a batched "what changed" fetch if lists get long
+        // ponytail: one sync per changed chat; a batched "what changed" fetch if lists get long
         if (await client.hasNew(chat.id, chat.last_message_id)) {
-          await client.sync(chat.id).catch((error) => console.error('Couldn’t fetch new messages for the list:', error));
+          await client.sync(chat.id, { messagesOnly: true }).catch((error) => console.error('Couldn’t fetch new messages for the list:', error));
           fetched = true;
         }
       }
       if (fetched) await read();
     })().catch((error) => console.error('Couldn’t read chat previews:', error));
-    return () => { ignore = true; };
+    // From this device alone, no request: what was read or disappeared since
+    const timer = setInterval(() => read().catch((error) => console.error('Couldn’t read chat previews:', error)), REREAD_MS);
+    return () => {
+      ignore = true;
+      clearInterval(timer);
+    };
   }, [client, chats, me, blockedIds]);
   return previews;
 }

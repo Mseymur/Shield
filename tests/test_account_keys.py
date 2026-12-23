@@ -5,7 +5,7 @@ import base64
 
 import Chat
 import terms
-from test_safety import sql
+from conftest import sql
 from test_security import code_for
 
 PASSWORD = 'correct horse battery'  # what an old app would send: never accepted
@@ -102,6 +102,16 @@ def test_changing_the_password_takes_auth_values_and_reseals_the_account_key():
     assert client.get(KEY).get_json() == {'public_key': PUBLIC, 'sealed': resealed}  # same key, sealed anew
     assert params('alice')['salt'] == new_salt
     assert login('alice', secret, auth=new_auth).status_code == 200
+
+
+def test_a_password_change_never_leaves_the_account_key_under_the_old_password():
+    client, secret = signup_v2('alice')
+    client.put(KEY, json={'public_key': PUBLIC, 'sealed': SEALED})
+    r = client.post('/api/change-password', data={'current_auth': AUTH, 'new_auth': 'c3' * 32,
+                                                  'new_salt': base64.b64encode(b'another-16-bytes').decode()})
+    assert r.status_code == 409 and 'wasn’t changed' in r.get_json()['error']
+    time_passes('alice')
+    assert login('alice', secret, auth=AUTH).status_code == 200  # the old password still works
 
 
 def test_deleting_an_upgraded_account_takes_auth():

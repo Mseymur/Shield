@@ -36,3 +36,17 @@ def clean_db():
     cur.execute('TRUNCATE users, chats, temporary_registrations, rate_limits, retired_usernames RESTART IDENTITY CASCADE')
     conn.commit()
     conn.close()
+
+
+def sql(statement, params=()):
+    """Runs one statement on the test database, past the server; its rows, if it has any."""
+    import psycopg2
+    conn = psycopg2.connect(TEST_DB)
+    try:
+        cur = conn.cursor()
+        cur.execute(statement, params)
+        rows = cur.fetchall() if cur.description else None
+        conn.commit()
+        return rows
+    finally:
+        conn.close()

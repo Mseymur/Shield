@@ -14,6 +14,7 @@ import base64  # noqa: E402
 
 # What a device derives from the password (account_keys.py): the server never sees the password itself
 AUTH = 'a1' * 32
+SEALED_KEY = base64.b64encode(bytes(60)).decode()
 SALT = base64.b64encode(b'sixteen-byte-sal').decode()
 
 
@@ -35,7 +36,7 @@ def register(username):
     assert r.status_code == 200, r.get_json()
     # The app saves the account key it made at sign-up (account_keys.py); a stand-in here
     r = client.put('/api/account/key', json={'public_key': base64.b64encode(bytes(range(32))).decode(),
-                                             'sealed': base64.b64encode(bytes(60)).decode()})
+                                             'sealed': SEALED_KEY})
     assert r.status_code == 200, r.get_json()
     return client, secret
 
@@ -249,7 +250,8 @@ def test_password_change_revokes_other_sessions():
     other = older_session('alice')
     assert other.get('/api/check-auth').get_json()['authenticated'] is True
 
-    r = alice.post('/api/change-password', data={'current_auth': AUTH, 'new_auth': 'b2' * 32, 'new_salt': SALT})
+    r = alice.post('/api/change-password', data={'current_auth': AUTH, 'new_auth': 'b2' * 32, 'new_salt': SALT,
+                                                 'sealed': SEALED_KEY})
     assert r.status_code == 200
     assert alice.get('/api/check-auth').get_json()['authenticated'] is True
     assert other.get('/api/check-auth').get_json()['authenticated'] is False
@@ -391,20 +393,6 @@ def test_chat_creation_is_rate_limited():
     alice, _ = register('alice')
     statuses = [alice.post('/api/chats/create', data={'name_ct': NAME_CT}).status_code for i in range(35)]
     assert statuses[-1] == 429
-
-
-def test_group_toggle_never_hides_members_who_keep_access():
-    alice, _ = register('alice')
-    bob, _ = register('bob')
-    group = seed_legacy_chat(alice, [bob], is_group=True)
-    assert alice.post(f"/api/chats/{group['id']}/settings", json={'is_group': False}).status_code == 409
-
-    direct = seed_legacy_chat(alice, [bob])
-    assert alice.post(f"/api/chats/{direct['id']}/settings", json={'is_group': True}).status_code == 200
-    members = [m['username'] for m in alice.get(f"/api/chats/{direct['id']}").get_json()['chat']['members']]
-    assert members == ['alice', 'bob']
-    assert alice.post(f"/api/chats/{direct['id']}/members/{user_id(bob)}/remove").status_code == 200
-    assert bob.get(f"/api/chats/{direct['id']}").status_code == 404
 
 
 def test_legacy_deletions_are_serialized_per_chat():

@@ -7,7 +7,7 @@ import psycopg2
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 import Chat
-from conftest import TEST_DB
+from conftest import TEST_DB, sql
 from test_security import NAME_CT, older_session, register, seed_legacy_chat
 
 
@@ -218,24 +218,6 @@ def test_only_owner_can_remove_others_but_anyone_can_leave():
     assert bob.get(f"/api/e2ee/chats/{chat['id']}/messages").status_code == 404
 
 
-def test_direct_e2ee_chat_admits_only_one_other_user():
-    alice, bob, _, bob_dev, _ = setup_pair()
-    carol, _ = register('carol')
-    carol_dev = device(carol, 'carol')
-    upload_key_packages(carol, carol_dev['device_id'], ['carol-kp'])
-    chat = e2ee_chat(alice, is_group=False)
-    request_and_approve(alice, bob, chat, bob_dev['device_id'], epoch=0)
-    carol.post('/api/chats/join', data={'chat_code': chat['join_code']})
-    req = alice.get(f"/api/e2ee/chats/{chat['id']}/join-requests").get_json()['requests'][0]
-    bob.post(f"/api/e2ee/chats/{chat['id']}/join-requests/{req['id']}/approve",  # everyone agrees; the cap still holds
-             json={'device_id': bob_dev['device_id'], 'signature': FAKE_SIGNATURE, 'epoch': 1})
-    claim = alice.post(f"/api/e2ee/chats/{chat['id']}/join-requests/{req['id']}/claim").get_json()
-    r = alice.post(f"/api/e2ee/chats/{chat['id']}/commits", json={
-        'epoch': 1, 'commit': commit_blob(chat['id'], 1), 'welcome': WELCOME,
-        'adds': [{'join_request_id': req['id'], 'key_package_id': claim['key_package_id']}]})
-    assert r.status_code == 409
-
-
 def test_members_new_device_can_request_without_invite_code():
     alice, bob, alice_dev, bob_dev, chat = setup_pair()
     request_and_approve(alice, bob, chat, bob_dev['device_id'], epoch=0)
@@ -384,16 +366,6 @@ def test_repeated_claims_cannot_drain_a_devices_key_packages():
     assert bob.get(f"/api/e2ee/devices/{bob_dev['device_id']}/key-packages/count").get_json()['count'] == 1
 
 
-def test_e2ee_chat_cannot_be_made_direct_with_three_members():
-    alice, bob, _, bob_dev, chat = setup_pair()
-    carol, _ = register('carol')
-    carol_dev = device(carol, 'carol')
-    upload_key_packages(carol, carol_dev['device_id'], ['carol-kp'])
-    request_and_approve(alice, bob, chat, bob_dev['device_id'], epoch=0)
-    request_and_approve(alice, carol, chat, carol_dev['device_id'], epoch=1, voters=[(bob, bob_dev['device_id'])])
-    assert alice.post(f"/api/chats/{chat['id']}/settings", json={'is_group': False}).status_code == 409
-
-
 def test_devices_can_be_listed_and_revoked():
     alice, _ = register('alice')
     bob, _ = register('bob')
@@ -447,21 +419,12 @@ def test_e2ee_message_inserts_are_serialized_per_chat():
     assert done.wait(5)
 
 
-def test_a_two_person_group_holds_a_third_request_until_the_owner_allows_more_people():
-    alice, bob, _, bob_dev, _ = setup_pair()
-    r = alice.post('/api/chats/create', data={'name_ct': NAME_CT, 'is_group': '0', 'e2ee': '1'})
-    chat = r.get_json()['chat']
-    request_and_approve(alice, bob, chat, bob_dev['device_id'], 0)
+def test_a_group_takes_a_third_person_even_one_made_when_groups_started_as_two():
+    alice, bob, _, bob_dev, chat = setup_pair()
+    sql('UPDATE chats SET is_group = FALSE')  # as the app before 1.0.17 made them
     carol, _ = register('carol')
     carol_dev = device(carol, 'carol')
     upload_key_packages(carol, carol_dev['device_id'], ['carol-kp'])
-    carol.post('/api/chats/join', data={'chat_code': chat['join_code']})
-
-    def carols_request():
-        requests = alice.get(f"/api/e2ee/chats/{chat['id']}/join-requests").get_json()['requests']
-        return next(r for r in requests if r['device_id'] == carol_dev['device_id'])
-    # Not ready while the chat holds two people, so no device tries an add the server would refuse
-    assert (carols_request()['ready'], carols_request()['needs_group']) == (False, True)
-    r = alice.post(f"/api/chats/{chat['id']}/settings", json={'is_group': True})
-    assert r.status_code == 200, r.get_json()
-    assert carols_request()['needs_group'] is False
+    request_and_approve(alice, bob, chat, bob_dev['device_id'], epoch=0)
+    request_and_approve(alice, carol, chat, carol_dev['device_id'], epoch=1, voters=[(bob, bob_dev['device_id'])])
+    assert len(alice.get(f"/api/chats/{chat['id']}").get_json()['chat']['members']) == 3

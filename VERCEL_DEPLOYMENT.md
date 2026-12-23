@@ -36,6 +36,7 @@ take the site down.
 | `MASTER_KEY` | yes | Fernet key: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. It encrypts legacy chat keys and TOTP secrets, and it derives the E2EE device-certificate key. **Rotating it forces every device to enrol again and breaks existing end-to-end encrypted chats**, so treat it as permanent and back it up. |
 | `ALLOWED_ORIGINS` | no | Comma-separated extra origins allowed to make state-changing requests, for example a native app shell. |
 | `GEOIP_DB` | no | Path to a GeoLite2 City database, used for login locations. |
+| `KEEP_DEVICE_CHATS` | after a restore | `1` before you put back a database backup: see section 5. |
 | `WEBAUTHN_RP_ID` | for passkeys | The site's host name exactly, for example `shield-yourname.vercel.app`. Passkeys are bound to it: changing it later makes every existing passkey stop working. |
 | `WEBAUTHN_ORIGIN` | for passkeys | The full origin, for example `https://shield-yourname.vercel.app`. Without both, passkey endpoints answer 503 and password sign-in is unaffected. |
 
@@ -48,10 +49,31 @@ npm i -g vercel
 vercel --prod
 ```
 
-## 5. Notes and limits
+## 5. Putting back a database backup
 
-- **Realtime is polling.** E2EE chats sync new ciphertext every few seconds; legacy chats poll a change
-  cursor. Socket.IO was removed.
+Messages people already have live on their devices, and a restored server no longer knows what it has lost. Two steps
+keep it from harming them:
+
+1. **Before** restoring, set `KEEP_DEVICE_CHATS=1` and deploy. Devices erase a chat only when the server says it is
+   gone; with this set it never says so. While it is set, a chat its owner deletes stays on the others' devices.
+2. **Right after** restoring, before anyone writes, move every number the server gives out past the ones it gave out
+   before, so that no new message, chat or device gets the number of a lost one:
+
+```sql
+DO $$ DECLARE s record; BEGIN
+  FOR s IN SELECT schemaname, sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' LOOP
+    PERFORM setval(format('%I.%I', s.schemaname, s.sequencename), coalesce(s.last_value, 0) + 1000000);
+  END LOOP;
+END $$;
+```
+
+Devices signed in after the backup enrol again by themselves and keep their messages. A chat whose members changed
+after the backup may stop until its owner uses "Repair chat". Chats started after it can still be read, not written in.
+
+## 6. Notes and limits
+
+- **Realtime is polling.** An open app asks one small question (`/api/pulse`) every 5 to 20 seconds and loads only
+  what changed. That is about 12 requests a minute for someone chatting, 3 for an app left open.
 - **Rate limits** key on `X-Real-IP`, which Vercel sets. Behind another proxy, check that it can't be spoofed.
 - **Cold starts** run one migration check and some housekeeping. It expires stale registrations and rate-limit
   rows, and deletes login history older than 90 days.

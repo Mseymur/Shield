@@ -8,8 +8,8 @@ from datetime import datetime, timedelta
 import psycopg2
 
 import Chat
-from conftest import TEST_DB
-from test_e2ee import device, mls, reset_rate_limits, upload_key_packages
+from conftest import sql
+from test_e2ee import WELCOME, device, mls, reset_rate_limits, upload_key_packages
 from test_security import AUTH, NAME_CT, code_for, register
 
 NOT_WORKING = "That code didn't work"
@@ -42,16 +42,6 @@ def befriend(issuer, redeemer, code='ABCD1234EFGH5678'):
     r = redeem(redeemer, code)
     assert r.status_code == 200, r.get_json()
     return r.get_json()
-
-
-def sql(query, params=()):
-    conn = psycopg2.connect(TEST_DB)
-    cur = conn.cursor()
-    cur.execute(query, params)
-    rows = cur.fetchall() if cur.description else None
-    conn.commit()
-    conn.close()
-    return rows
 
 
 def direct_message(chat_id, owner_id, peer_id, epoch, content_type, filler=b'x'):
@@ -192,13 +182,29 @@ def test_a_direct_chat_has_no_invite_and_takes_no_one_else():
         assert carol.post('/api/chats/join', data={'chat_code': code}).status_code in (400, 404)
         assert carol.post('/api/chats/preview', data={'chat_code': code}).status_code in (400, 404)
     assert carol.post(f"/api/e2ee/chats/{chat['id']}/join-requests", json={}).status_code == 404
-    assert bob.post(f"/api/chats/{chat['id']}/settings", json={'is_group': True}).status_code == 409
+    assert bob.post(f"/api/chats/{chat['id']}/settings", json={'name_ct': NAME_CT}).status_code == 409
     # And the database itself refuses an invite code on a direct chat
     try:
         sql('UPDATE chats SET join_token = %s WHERE chat_id = %s', ('x', chat['id']))
         raise AssertionError('direct chat accepted a join token')
     except psycopg2.errors.CheckViolation:
         pass
+
+
+def test_a_third_person_never_fits_into_a_direct_chat_even_with_a_request_in_it():
+    alice, _ = register('alice')
+    bob, _ = register('bob')
+    carol, _ = register('carol')
+    carol_dev = device(carol, 'carol')
+    chat = befriend(alice, bob)['chat']
+    sql('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (%s, %s, now()::text) ON CONFLICT DO NOTHING',
+        (chat['id'], user_id(alice)))
+    request = sql('INSERT INTO join_requests (chat_id, device_id) VALUES (%s, %s) RETURNING id', (chat['id'], carol_dev['device_id']))[0][0]
+    sql('INSERT INTO join_request_approvals (request_id, user_id, epoch) VALUES (%s, %s, 0)', (request, user_id(alice)))
+    r = bob.post(f"/api/e2ee/chats/{chat['id']}/commits", json={
+        'epoch': 0, 'commit': direct_message(chat['id'], user_id(bob), user_id(alice), 0, 3), 'welcome': WELCOME,
+        'adds': [{'join_request_id': request, 'key_package_id': 1}]})
+    assert (r.status_code, r.get_json()['error']) == (409, 'A chat with a friend stays between the two of you')
 
 
 def test_direct_chats_cannot_be_created_through_the_chat_api():

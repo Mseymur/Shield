@@ -1,6 +1,7 @@
 // Chat names are end-to-end encrypted. Each chat has a random 256-bit name key; the server stores only the name's
 // AES-GCM ciphertext. The key reaches people inside the join code, after a dot ("12-AbCdEf.<key>"): the app sends
 // the server only the part before the dot. Members' new devices get it through the chat's encryption group.
+import { displayChatName } from './nameRules.js';
 
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
@@ -43,3 +44,25 @@ export function splitJoinCode(code) {
 }
 
 export const joinCodeWithKey = (serverCode, nameKey) => (isNameKey(nameKey) ? `${serverCode}.${nameKey}` : serverCode);
+
+/** The names of this device's chats, and the keys that open them. */
+export function createChatNames({ store }) {
+  const nameKeyId = (chatId) => `namekey:${Number(chatId)}`;
+  const nameKey = (chatId) => store.get(nameKeyId(chatId));
+
+  /** Keep a chat's name key (from its join code, or created here). Never sent to the server. */
+  async function rememberNameKey(chatId, key) {
+    if (isNameKey(key)) await store.put(nameKeyId(chatId), key);
+  }
+
+  /** { text, warning } to show for a chat: decrypted with the key this device holds and checked by its own rules
+   * (a modified app could create a deceptive name). text is null when this device can't read the name. */
+  async function chatName(chatId, { name, name_ct: sealed }) {
+    if (!sealed) return name ? displayChatName(name) : { text: null, warning: null };
+    const key = await nameKey(chatId);
+    const plain = key && await decryptName(key, sealed);
+    return plain ? displayChatName(plain) : { text: null, warning: null };
+  }
+
+  return { nameKey, rememberNameKey, chatName };
+}

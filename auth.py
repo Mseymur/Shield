@@ -343,7 +343,7 @@ def change_password(user_id):
     """Both passwords as `auth` values (account_keys.py), and the account key sealed with the new password's key; the
     account key itself stays the same, so friends see no change."""
     with db() as cur:
-        cur.execute('SELECT password, kdf_version FROM users WHERE id = %s', (user_id,))
+        cur.execute('SELECT password, kdf_version, account_key_sealed IS NOT NULL AS has_key FROM users WHERE id = %s', (user_id,))
         result = cur.fetchone()
     if not result:
         return jsonify({'error': 'User not found'}), 404
@@ -351,6 +351,8 @@ def change_password(user_id):
     new_salt, sealed = request.form.get('new_salt', ''), request.form.get('sealed')
     if not (valid_auth(current) and valid_auth(new) and valid_salt(new_salt)) or result['kdf_version'] != 2:
         return jsonify({'error': 'All password fields are required'}), 400
+    if result['has_key'] and sealed is None:  # the app didn't get to read it: change nothing
+        return jsonify({'error': 'Couldn’t read your account key, so your password wasn’t changed. Try again.'}), 409
     if is_rate_limited(f'password-user:{user_id}', 5, 900):
         return too_many_requests()
 

@@ -11,18 +11,19 @@ server cannot see inside one.
 """
 import base64
 import binascii
+import os
 import secrets
-import struct
 
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from flask import Blueprint, jsonify, request, session
 
 import admission
 from db import db
-from keys import MASTER_KEY
+from device_certificates import SERVER_PUBLIC_KEY, device_certificate
 from migrate import KEY_PACKAGE_SERVE_DAYS
+from mls_wire import (
+    CONTENT_APPLICATION, CONTENT_COMMIT, SENDER_NEW_MEMBER_COMMIT, WIRE_GROUP_INFO, WIRE_KEY_PACKAGE, WIRE_WELCOME,
+    group_id_of, mls_wire_format, private_message_header, public_message_header,
+)
 from security import is_rate_limited, json_body, require_login, revoke_other_sessions, too_many_requests
 
 bp = Blueprint('e2ee', __name__, url_prefix='/api/e2ee')
@@ -31,7 +32,8 @@ MAX_BODY_BYTES = 2 * 1024 * 1024  # commits carry the ratchet tree + a Welcome
 MAX_DEVICES_PER_USER = 10
 MAX_KEY_PACKAGES_PER_UPLOAD = 100
 MAX_KEY_PACKAGES_STORED = 200
-MAX_KEY_PACKAGE_BYTES = 16 * 1024
+MAX_KEY_PACKAGE_BYTES = 2 * 1024  # a real one is about 650 bytes
+MAX_GROUP_INFO_BYTES = 512 * 1024  # it grows by about 530 bytes a member: room for some 900 people
 MAX_APPLICATION_MESSAGE_BYTES = 64 * 1024
 MAX_FETCH = 500
 # Messages and commits stay until the chat is deleted, so what one account may add in a day is bounded: a commit can
@@ -49,103 +51,20 @@ ACTIVE_DEVICE_DAYS = 60  # devices not seen for this long are not queued for new
 # FOR UPDATE, so ids commit in order and a poller can never step past a message that is still being written
 SEND_LOCK = 'FOR NO KEY UPDATE OF c'
 
-# RFC 9420 wire values
-MLS10 = 1
-WIRE_PUBLIC_MESSAGE, WIRE_PRIVATE_MESSAGE, WIRE_WELCOME, WIRE_GROUP_INFO, WIRE_KEY_PACKAGE = 1, 2, 3, 4, 5
-SENDER_MEMBER, SENDER_NEW_MEMBER_COMMIT = 1, 4
-CONTENT_APPLICATION, CONTENT_COMMIT = 1, 3
-
-
-def _server_signing_key():
-    # Derived from MASTER_KEY so deployments need no new secret. Rotating MASTER_KEY re-keys device
-    # certificates: every device must enrol again and existing E2EE groups stop validating.
-    seed = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
-                info=b'shield device certificate signing key v1').derive(MASTER_KEY.encode())
-    return Ed25519PrivateKey.from_private_bytes(seed)
-
-
-SIGNING_KEY = _server_signing_key()
-SERVER_PUBLIC_KEY = base64.b64encode(SIGNING_KEY.public_key().public_bytes(
-    serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
-
-
-def device_certificate(user_id, username, device_id, signature_key_b64):
-    message = f"shield-device-v1\n{user_id}\n{username}\n{device_id}\n{signature_key_b64}".encode()
-    return base64.b64encode(SIGNING_KEY.sign(message)).decode()
-
-
-def group_id_for(chat_id, owner_id, kind='group', peer_id=None):
-    # The owner, and for a community or a direct chat its kind, are part of the MLS group id, so every member learns
-    # them from signed group state, not from us. A direct chat also names its other person, so members' devices
-    # refuse anyone else. Must match groupIdFor() in frontend/src/e2ee/mls.js.
-    suffix = {'community': '-community', 'direct': f'-direct-{peer_id}'}.get(kind, '')
-    return f'shield-chat-{chat_id}-owner-{owner_id}{suffix}'.encode()
-
-
-def _group_id(chat):
-    return group_id_for(chat['chat_id'], chat['owner_id'], chat['kind'], chat.get('peer_id'))
-
-
-# ---- minimal parsing of the public MLS header ----
-
-def _read_varint(raw, offset):
-    """RFC 9420 \u00a72.1.2 variable-length integer: returns (value, new_offset) or raises ValueError."""
-    if offset >= len(raw):
-        raise ValueError('truncated')
-    prefix = raw[offset] >> 6
-    if prefix == 3:
-        raise ValueError('invalid varint')
-    size = 1 << prefix
-    if offset + size > len(raw):
-        raise ValueError('truncated')
-    value = int.from_bytes(raw[offset:offset + size], 'big') & ((1 << (8 * size - 2)) - 1)
-    return value, offset + size
-
-
-def mls_wire_format(raw):
-    if len(raw) < 4:
-        return None
-    version, wire_format = struct.unpack('>HH', raw[:4])
-    return wire_format if version == MLS10 else None
-
-
-def private_message_header(raw):
-    """(group_id, epoch, content_type) of an MLS PrivateMessage, or None if it isn't one."""
-    if mls_wire_format(raw) != WIRE_PRIVATE_MESSAGE:
-        return None
-    try:
-        length, offset = _read_varint(raw, 4)
-        group_id = raw[offset:offset + length]
-        offset += length
-        if len(group_id) != length or offset + 9 > len(raw):
-            return None
-        epoch = struct.unpack('>Q', raw[offset:offset + 8])[0]
-        return group_id, epoch, raw[offset + 8]
-    except ValueError:
-        return None
-
-
-def public_message_header(raw):
-    """(group_id, epoch, sender_type, content_type) of an MLS PublicMessage, or None if it isn't one."""
-    if mls_wire_format(raw) != WIRE_PUBLIC_MESSAGE:
-        return None
-    try:
-        length, offset = _read_varint(raw, 4)
-        group_id = raw[offset:offset + length]
-        offset += length
-        if len(group_id) != length or offset + 9 > len(raw):
-            return None
-        epoch, sender_type = struct.unpack('>QB', raw[offset:offset + 9])
-        offset += 9 + (4 if sender_type == SENDER_MEMBER else 0)  # a member sender carries its leaf index
-        authenticated_data, offset = _read_varint(raw, offset)
-        offset += authenticated_data
-        return (group_id, epoch, sender_type, raw[offset]) if offset < len(raw) else None
-    except ValueError:
-        return None
-
-
 def _error(message, status, **extra):
     return jsonify({'error': message, **extra}), status
+
+
+# The codes tell a device it's Shield saying so: any proxy or missing route answers 404 too, and what a device keeps must
+# never depend on those (frontend/src/e2ee/codes.js)
+def _unknown_device():
+    return _error('Device not found', 404, code='unknown_device')
+
+
+def _no_chat():
+    # Only this code makes a device erase its copy of a chat. A server put back from a backup doesn't know what it has
+    # lost, so then it never says it (VERCEL_DEPLOYMENT.md, "Putting back a database backup")
+    return _error('Chat not found', 404, **({} if os.environ.get('KEEP_DEVICE_CHATS') == '1' else {'code': 'no_chat'}))
 
 
 def _b64(value, max_bytes):
@@ -159,14 +78,13 @@ def _b64(value, max_bytes):
     return raw if 0 < len(raw) <= max_bytes else None
 
 
-def _over_daily_storage(user_id, *stored):
-    size = sum(len(text) for text in stored if text)
+def _over_daily_storage(user_id, size):
     return is_rate_limited(f'e2ee-stored-user:{user_id}', MAX_STORED_BYTES_PER_DAY, DAY_SECONDS, cost=size)
 
 
 def _member_chat(cur, chat_id, user_id, lock=''):
     cur.execute(f'''
-        SELECT c.chat_id, c.user1_id AS owner_id, c.is_group, c.kind, c.mls_epoch,
+        SELECT c.chat_id, c.user1_id AS owner_id, c.kind, c.mls_epoch,
                (SELECT m.user_id FROM chat_members m WHERE m.chat_id = c.chat_id AND c.kind = 'direct') AS peer_id
         FROM chats c
         WHERE c.chat_id = %s AND c.is_e2ee AND (c.user1_id = %s OR EXISTS (
@@ -249,7 +167,7 @@ def revoke_device(user_id, device_id):
         cur.execute('''UPDATE devices SET revoked_at = CURRENT_TIMESTAMP
                        WHERE id = %s AND user_id = %s AND revoked_at IS NULL RETURNING id''', (device_id, user_id))
         if not cur.fetchone():
-            return _error('Device not found', 404)
+            return _unknown_device()
         for table in ('key_packages', 'join_requests', 'welcomes'):
             cur.execute(f'DELETE FROM {table} WHERE device_id = %s', (device_id,))
         revoke_other_sessions(cur, user_id)
@@ -272,7 +190,7 @@ def upload_key_packages(user_id, device_id):
         return _error('Each key package must be a base64 MLS KeyPackage', 400)
     with db() as cur:
         if not _own_device(cur, device_id, user_id):
-            return _error('Device not found', 404)
+            return _unknown_device()
         if is_rate_limited(f'e2ee-kp-device:{device_id}', 20, 3600):
             return too_many_requests()
         if replace:
@@ -292,7 +210,7 @@ def upload_key_packages(user_id, device_id):
 def key_package_count(user_id, device_id):
     with db() as cur:
         if not _own_device(cur, device_id, user_id):
-            return _error('Device not found', 404)
+            return _unknown_device()
         # Every app start checks its KeyPackage stock, which doubles as the device's liveness signal
         cur.execute('UPDATE devices SET last_seen_at = CURRENT_TIMESTAMP WHERE id = %s', (device_id,))
         cur.execute('''SELECT COUNT(*) AS n FROM key_packages WHERE device_id = %s
@@ -305,7 +223,7 @@ def key_package_count(user_id, device_id):
 def list_welcomes(user_id, device_id):
     with db() as cur:
         if not _own_device(cur, device_id, user_id):
-            return _error('Device not found', 404)
+            return _unknown_device()
         cur.execute('''SELECT id, chat_id, key_package_id, commit_id, data FROM welcomes
                        WHERE device_id = %s ORDER BY id''', (device_id,))
         return jsonify({'welcomes': cur.fetchall()})
@@ -317,7 +235,7 @@ def pending_joins(user_id, device_id):
     """Chats this device asked to join that no member has approved yet."""
     with db() as cur:
         if not _own_device(cur, device_id, user_id):
-            return _error('Device not found', 404)
+            return _unknown_device()
         cur.execute('''SELECT c.chat_id, c.chat_name, c.name_ct FROM join_requests r JOIN chats c ON c.chat_id = r.chat_id
                        WHERE r.device_id = %s ORDER BY r.id''', (device_id,))
         rows = cur.fetchall()
@@ -358,7 +276,7 @@ def list_join_requests(user_id, chat_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         cur.execute(f'''
             {REQUEST_COLUMNS}
             WHERE r.chat_id = %s  -- people this viewer blocked are hidden (safety.py)
@@ -394,7 +312,7 @@ def approve_join_request(user_id, chat_id, request_id):
         if needs_signature and (type(epoch) is not int or not 0 <= chat['mls_epoch'] - epoch < admission.APPROVAL_EPOCHS):
             return _error('That approval is out of date; sync and approve again', 409)
         if needs_signature and not (isinstance(device_id, int) and _own_device(cur, device_id, user_id)):
-            return _error('Device not found', 404)
+            return _unknown_device()
         cur.execute('''INSERT INTO join_request_approvals (request_id, user_id, device_id, signature, epoch)
                        VALUES (%s, %s, %s, %s, %s)
                        ON CONFLICT (request_id, user_id) DO UPDATE SET device_id = EXCLUDED.device_id,
@@ -411,9 +329,9 @@ def request_device_join(user_id, chat_id):
     device_id = json_body().get('device_id')
     with db() as cur:
         if not _member_chat(cur, chat_id, user_id):
-            return _error('Chat not found', 404)
+            return _no_chat()
         if not isinstance(device_id, int) or not _own_device(cur, device_id, user_id):
-            return _error('Device not found', 404)
+            return _unknown_device()
         cur.execute('''INSERT INTO join_requests (chat_id, device_id) VALUES (%s, %s)
                        ON CONFLICT (chat_id, device_id) DO NOTHING''', (chat_id, device_id))
     return jsonify({'success': True})
@@ -425,7 +343,7 @@ def decline_join_request(user_id, chat_id, request_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         req = _join_request(cur, chat, request_id)
         if not req:
             return _error('Join request not found', 404)
@@ -443,7 +361,7 @@ def claim_key_package(user_id, chat_id, request_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         error = _admission_error(cur, chat, request_id, user_id)
         return error or _reserved_key_package(cur, chat_id, request_id)
 
@@ -501,7 +419,7 @@ def leave_chat(user_id, chat_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         if chat['owner_id'] == user_id:
             return _error('The owner cannot leave; delete the chat instead', 409)
         cur.execute('DELETE FROM chat_members WHERE chat_id = %s AND user_id = %s', (chat_id, user_id))
@@ -517,7 +435,7 @@ def leave_chat(user_id, chat_id):
 def list_departures(user_id, chat_id):
     with db() as cur:
         if not _member_chat(cur, chat_id, user_id):
-            return _error('Chat not found', 404)
+            return _no_chat()
         cur.execute('SELECT user_id FROM e2ee_departures WHERE chat_id = %s', (chat_id,))
         departures = cur.fetchall()
         # Revoked devices of people still in this chat: the owner's device removes their leaves from the group
@@ -550,13 +468,13 @@ def _parse_commit_body(body, chat):
     if body.get('external') is True:
         # A member's new device joining by itself: members' devices accept it only if it replaces that person's own
         # previous device (mls.js externalCommitAllowed); here only the header, and nothing else in the request
-        if public_message_header(commit) != (_group_id(chat), epoch, SENDER_NEW_MEMBER_COMMIT, CONTENT_COMMIT):
+        if public_message_header(commit) != (group_id_of(chat), epoch, SENDER_NEW_MEMBER_COMMIT, CONTENT_COMMIT):
             return None, _error('commit must be an MLS external commit for this group and epoch', 400)
         if adds or removes or not isinstance(body.get('device_id'), int):
             return None, _error('An external commit takes device_id and nothing else', 400)
         return {'commit': body['commit'], 'adds': [], 'removes': [], 'welcome': None,
                 'external_device': body['device_id']}, None
-    if private_message_header(commit) != (_group_id(chat), epoch, CONTENT_COMMIT):
+    if private_message_header(commit) != (group_id_of(chat), epoch, CONTENT_COMMIT):
         return None, _error('commit must be an MLS commit for this group and epoch', 400)
     if not isinstance(adds, list) or not all(
             isinstance(a, dict) and isinstance(a.get('join_request_id'), int)
@@ -613,8 +531,8 @@ def _check_membership_change(cur, chat, user_id, fields):
         if error:
             return None, error
     after = (_member_ids(cur, chat) | {r['user_id'] for r in requests.values()}) - set(fields['removes'])
-    if not chat['is_group'] and len(after) > 2:
-        return None, _error('A direct chat holds two people; make it a group first', 409)
+    if chat['kind'] == 'direct' and len(after) > 2:
+        return None, _error('A chat with a friend stays between the two of you', 409)
     return requests, None
 
 
@@ -627,7 +545,7 @@ def post_commit(user_id, chat_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id, lock='FOR UPDATE OF c')  # serializes all commits for this chat
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         fields, error = _parse_commit_body(body, chat)
         if error:
             return error
@@ -636,10 +554,10 @@ def post_commit(user_id, chat_id):
             return error
         external_device = fields.get('external_device')
         if external_device is not None and not _own_device(cur, external_device, user_id):
-            return _error('Device not found', 404)
+            return _unknown_device()
         if user_id != chat['owner_id'] and _owner_is_repairing(cur, chat_id):
             return _error('The chat’s owner is repairing it. Try again in a few minutes.', 409, epoch=chat['mls_epoch'])
-        if _over_daily_storage(user_id, fields['commit'], *[fields['welcome']] * len(fields['adds'])):
+        if _over_daily_storage(user_id, len(fields['commit']) + len(fields['welcome'] or '') * len(fields['adds'])):
             return _error(STORED_TOO_MUCH, 429)
 
         cur.execute('UPDATE chats SET mls_epoch = mls_epoch + 1 WHERE chat_id = %s', (chat_id,))
@@ -712,7 +630,7 @@ def undo_commit(user_id, chat_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id, lock='FOR UPDATE OF c')
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         if chat['owner_id'] != user_id:
             return _error('Only the chat owner can repair it', 403)
         cur.execute("""SELECT id, sender_user_id FROM mls_messages
@@ -749,15 +667,20 @@ def put_group_info(user_id, chat_id):
     body = json_body()
     if is_rate_limited(f'e2ee-group-info-user:{user_id}', 30, 60):
         return too_many_requests()
-    info = _b64(body.get('group_info'), MAX_BODY_BYTES)
+    info = _b64(body.get('group_info'), MAX_GROUP_INFO_BYTES)
     if info is None or mls_wire_format(info) != WIRE_GROUP_INFO or not isinstance(body.get('epoch'), int):
         return _error('epoch and a base64 MLS GroupInfo are required', 400)
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id, lock='FOR UPDATE OF c')
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         if body['epoch'] != chat['mls_epoch']:
             return _error('Stale epoch', 409, epoch=chat['mls_epoch'])
+        # It replaces the last one, so only what it adds counts: publishing after every change costs nothing
+        cur.execute("SELECT COALESCE(length(group_info), 0) AS size FROM chats WHERE chat_id = %s", (chat_id,))
+        growth = max(0, len(body['group_info']) - cur.fetchone()['size'])
+        if growth and _over_daily_storage(user_id, growth):
+            return _error(STORED_TOO_MUCH, 429)
         cur.execute('UPDATE chats SET group_info = %s, group_info_epoch = %s WHERE chat_id = %s',
                     (body['group_info'], body['epoch'], chat_id))
     return jsonify({'success': True})
@@ -769,7 +692,7 @@ def get_group_info(user_id, chat_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         cur.execute('SELECT group_info, group_info_epoch FROM chats WHERE chat_id = %s', (chat_id,))
         row = cur.fetchone()
     if not row['group_info'] or row['group_info_epoch'] != chat['mls_epoch']:
@@ -811,15 +734,15 @@ def post_application_message(user_id, chat_id):
         # No message lands after the commit that ended its epoch, and none is skipped by a poller (see SEND_LOCK)
         chat = _member_chat(cur, chat_id, user_id, lock=SEND_LOCK)
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         if body['epoch'] != chat['mls_epoch']:
             return _error('Stale epoch; sync and retry', 409, epoch=chat['mls_epoch'])
-        if private_message_header(raw) != (_group_id(chat), chat['mls_epoch'], CONTENT_APPLICATION):
+        if private_message_header(raw) != (group_id_of(chat), chat['mls_epoch'], CONTENT_APPLICATION):
             return _error('data must be an MLS application message for this group and epoch', 400)
         blocked = _direct_block(cur, chat, user_id)
         if blocked == 'by_sender':
             return _error('You blocked this person. Unblock them to send messages.', 403)
-        if _over_daily_storage(user_id, body['data']):
+        if _over_daily_storage(user_id, len(body['data'])):
             return _error(STORED_TOO_MUCH, 429)
         if user_id == chat['owner_id']:
             _owner_reached(cur, chat_id, body['epoch'])
@@ -841,7 +764,7 @@ def delete_application_message(user_id, chat_id, message_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
-            return _error('Chat not found', 404)
+            return _no_chat()
         cur.execute(f'SELECT x.kind, x.sender_user_id FROM mls_messages x WHERE x.id = %s AND x.chat_id = %s AND {VISIBLE}',
                     (message_id, chat_id, user_id))
         row = cur.fetchone()
@@ -862,7 +785,7 @@ def list_messages(user_id, chat_id):
     limit = min(max(request.args.get('limit', MAX_FETCH, type=int), 1), MAX_FETCH)
     with db() as cur:
         if not _member_chat(cur, chat_id, user_id):
-            return _error('Chat not found', 404)
+            return _no_chat()
         cur.execute(f'''SELECT x.id, x.epoch, x.kind, x.data, x.created_at FROM mls_messages x
                         WHERE x.chat_id = %s AND x.id > %s AND {VISIBLE} ORDER BY x.id LIMIT %s''',
                     (chat_id, after, user_id, limit))

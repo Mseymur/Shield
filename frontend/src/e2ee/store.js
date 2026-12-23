@@ -42,7 +42,7 @@ export function createMemoryStore() {
     getMessages: async (chatId) => [...chatMessages(chatId).values()].sort(byId),
     getMessage: async (chatId, id) => chatMessages(chatId).get(id),
     resetChat: async (chatId) => { messages.delete(chatKey(chatId)); groups.delete(chatKey(chatId)); },
-    clear: async () => { [keyPackages, groups, messages].forEach((m) => m.clear()); kv.delete('device'); },
+    forgetDevice: async () => { keyPackages.clear(); kv.delete('device'); },
     close: async () => {},
     dump: async () => ({
       [KV]: [...kv.entries()], [KEY_PACKAGES]: [...keyPackages.entries()], [GROUPS]: [...groups.entries()],
@@ -120,9 +120,9 @@ export async function createIndexedDbStore(userId) {
       tx.objectStore(GROUPS).delete(key);
       tx.objectStore(MESSAGES).delete(IDBKeyRange.bound([key, -Infinity], [key, Infinity]));
     }),
-    // Everything except the pinned server key (forgetting the pin would let a swapped server key slip through)
-    clear: () => run([KEY_PACKAGES, GROUPS, MESSAGES, KV], 'readwrite', (tx) => {
-      [KEY_PACKAGES, GROUPS, MESSAGES].forEach((name) => tx.objectStore(name).clear());
+    // The device's own keys only: chats, messages and pins stay
+    forgetDevice: () => run([KEY_PACKAGES, KV], 'readwrite', (tx) => {
+      tx.objectStore(KEY_PACKAGES).clear();
       tx.objectStore(KV).delete('device');
     }),
     close: async () => db.close(), // the database can't be deleted while a connection is open
@@ -211,7 +211,7 @@ export function createSealedStore(inner, dataKey, { gen = null, locks = storeLoc
       return row && openRow(row);
     },
     resetChat: (chatId) => inner.resetChat(chatId),
-    clear: () => inner.clear(),
+    forgetDevice: () => inner.forgetDevice(),
   };
   return {
     ...Object.fromEntries(Object.entries(methods).map(([name, work]) => [name, held(work)])),

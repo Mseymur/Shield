@@ -1,24 +1,13 @@
 """Photo blobs (media.py): members upload ciphertext (the key and the type travel inside the encrypted message), every
 other member device fetches it once, and the server deletes it as soon as the last one has, or after 7 days. Files
 never pile up on the server."""
-import psycopg2
 
 import media
-from conftest import TEST_DB
+from conftest import sql
 from migrate import housekeeping
 from test_e2ee import device, register, reset_rate_limits, setup_pair, request_and_approve
 
 BLOB = bytes(range(256)) * 40  # stands in for ciphertext
-
-
-def sql(query, args=()):
-    conn = psycopg2.connect(TEST_DB)
-    cur = conn.cursor()
-    cur.execute(query, args)
-    rows = cur.fetchall() if cur.description else None
-    conn.commit()
-    conn.close()
-    return rows
 
 
 def pair_in_chat():

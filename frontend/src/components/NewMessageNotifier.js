@@ -7,6 +7,9 @@ import { ON, show, useNotifyState } from '../notify';
 import { newestFromOthers } from './chatPreview';
 
 const CHECK_MS = 15 * 1000;
+// After a quiet while in the background it looks less often: most of the day, nobody is writing
+const QUIET_AFTER_MS = 10 * 60 * 1000;
+const QUIET_CHECK_MS = 60 * 1000;
 // Asked when there is news, not once: someone blocked a minute ago must not notify
 async function fetchBlockedIds() {
   const { ok, data } = await apiFetch('/api/safety/blocks');
@@ -30,6 +33,8 @@ const Watch = () => {
     let ignore = false;
     let isBusy = false;
     let known = new Map();
+    let stirredAt = Date.now(); // looked away, or something new came
+    let lookedAt = 0;
     const newest = async (chatId, blockedIds) => newestFromOthers(await client.storedMessages(chatId), { me: userId, blockedIds });
 
     const look = async () => {
@@ -40,13 +45,14 @@ const Watch = () => {
         if (ignore || !isAway()) return;
         const before = known.get(chat.id) ?? await newest(chat.id);
         if (await client.hasNew(chat.id, chat.last_message_id)) {
-          await client.sync(chat.id).catch((error) => console.error('Couldn’t check a chat for new messages:', error));
+          await client.sync(chat.id, { messagesOnly: true }).catch((error) => console.error('Couldn’t check a chat for new messages:', error));
         }
         const now = await newest(chat.id);
         if (now > before) news.push([chat.id, before]);
         known.set(chat.id, before);
       }
       if (news.length === 0) return;
+      stirredAt = Date.now();
       const blockedIds = await fetchBlockedIds(); // if this fails, the next check finds the same news again
       let hasNews = false;
       for (const [chatId, before] of news) {
@@ -58,10 +64,13 @@ const Watch = () => {
     const tick = async () => {
       if (!isAway()) {
         known = new Map();
+        stirredAt = Date.now();
         return;
       }
-      if (isBusy) return;
+      const isQuiet = Date.now() - stirredAt > QUIET_AFTER_MS;
+      if (isBusy || (isQuiet && Date.now() - lookedAt < QUIET_CHECK_MS)) return;
       isBusy = true;
+      lookedAt = Date.now();
       await look().catch((error) => console.error('Couldn’t check for new messages:', error));
       isBusy = false;
     };

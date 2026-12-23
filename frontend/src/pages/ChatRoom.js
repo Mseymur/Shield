@@ -5,80 +5,30 @@ import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useE2EE } from '../contexts/E2EEContext';
 import usePinnedChats, { PIN_LIMIT } from '../usePinnedChats';
-import useWhileVisible from '../useWhileVisible';
-import { keyGateWords } from './keyGateWords';
 import { apiFetch } from '../api';
-import ConfirmDialog from '../components/ConfirmDialog';
-import Sheet from '../components/Sheet';
+import { copyText } from '../copyText';
 import MessageList from '../components/MessageList';
 import MessageMenu from '../components/MessageMenu';
 import MembersSheet, { useVerification } from '../components/MembersSheet';
 import RemovalVotes from '../components/RemovalVotes';
 import RepairNotice from '../components/RepairNotice';
-import AttachButton from '../components/AttachButton';
-import { fileSize } from '../components/FileBubble';
+import RoomAlerts from '../components/RoomAlerts';
+import RoomComposer, { useComposer } from '../components/RoomComposer';
+import RoomDialogs from '../components/RoomDialogs';
+import { RoomNotice, Spinner, accountKeyName, roomStatusNotice } from '../components/RoomStatus';
+import InviteSheet from '../components/InviteSheet';
 import JoinRequestsSheet from '../components/JoinRequestsSheet';
-import { MAX_FILE_BYTES, timerLabel } from '../e2ee/records';
+import { timerLabel } from '../e2ee/records';
 import ChatSettingsSheet from '../components/ChatSettingsSheet';
 import Avatar from '../components/Avatar';
-import { joinCodeWithKey } from '../e2ee/chatName';
 import { VOTE_ENDED } from '../e2ee/codes';
-import { preparePhoto } from '../e2ee/photo';
 import {
   NO_MEMBERS, useBlockedIds, useChat, useE2EEMessages, useJoinRequests, useKnownE2EE, useLegacyMessages, useNewcomers,
-  useRoomName,
+  useRemovalVotes, useRoomName,
 } from './chatRoomData';
-import PasswordUnlock from '../components/PasswordUnlock';
 import './ChatRoom.css';
 
-const COPIED_MS = 2000;
-
-const VOTES_POLL_MS = 30 * 1000; // a vote someone else starts shows within this, while the room is on screen
-const MAX_E2EE_LENGTH = 4000;
 const RETRY = 'Check your connection and try again.';
-
-// The part after the dot is the name key: shown quieter, so the part the server knows stands out
-const JoinCode = ({ code }) => {
-  const dot = code.indexOf('.');
-  if (dot < 0) return <span>{code}</span>;
-  return <span>{code.slice(0, dot)}<span className="code-key">{code.slice(dot)}</span></span>;
-};
-
-const Spinner = ({ label }) => (
-  <div className="room-loading" role="status">
-    <div className="spinner" aria-hidden="true" />
-    <span className="visually-hidden">{label}</span>
-  </div>
-);
-
-const RoomNotice = ({ title, children }) => (
-  <div className="room-messages">
-    <div className="empty-state room-empty" role="status">
-      <h2>{title}</h2>
-      {children}
-    </div>
-  </div>
-);
-
-const copyText = (text) => (navigator.clipboard ? navigator.clipboard.writeText(text) : copyWithTextarea(text));
-
-function copyWithTextarea(text) {
-  const textArea = document.createElement('textarea');
-  textArea.value = text;
-  textArea.style.position = 'fixed';
-  textArea.style.left = '-999999px';
-  document.body.appendChild(textArea);
-  textArea.select();
-  const copied = document.execCommand('copy');
-  document.body.removeChild(textArea);
-  if (!copied) throw new Error('execCommand copy failed');
-}
-
-// The person named in an account-key refusal (e2ee/mls.js assertAccountKeys), or null for any other breakage
-const accountKeyName = (reason) => {
-  const match = /^(.+?)’s account key /.exec(reason || '') || /^Two account keys for (.+)$/.exec(reason || '');
-  return match ? match[1] : null;
-};
 
 const FLOAT_GAP_PX = 12;
 
@@ -90,7 +40,7 @@ const Room = ({ chatId }) => {
   const {
     client, ready, error: e2eeError, retry: retryE2EE, isKnownE2EE, seenPatterns, brokenReason, needsPassword,
   } = useE2EE();
-  const { chat, setChat, loadState, reload: reloadChat, retry: retryChat } = useChat(chatId);
+  const { chat, loadState, reload: reloadChat, retry: retryChat } = useChat(chatId);
   // This browser, not the server, decides whether a chat is end-to-end encrypted: a server that suddenly
   // calls a chat "not encrypted" must never receive plaintext. Plaintext needs a definite "no keys here".
   const knownE2ee = useKnownE2EE(isKnownE2EE, chatId);
@@ -110,23 +60,9 @@ const Room = ({ chatId }) => {
     ? !isDowngraded && ready && e2ee.status === 'joined'
     : loadState === 'ready' && plaintextAllowed;
   const joinRequests = useJoinRequests(chatId, client, isE2ee && isJoined);
-  const [photo, setPhoto] = useState(null); // { prepared, url } chosen in the composer, not sent yet
-  const [file, setFile] = useState(null); // or a file (one attachment at a time)
-  const [attachError, setAttachError] = useState('');
   // Votes to remove someone (groups only; the client and server keep them from the person they're about)
   const canVote = isE2ee && isJoined && chat?.kind === 'group' && typeof client?.removalVotes === 'function';
-  const [votes, setVotes] = useState([]);
-  const [voteVersion, setVoteVersion] = useState(0);
-  useEffect(() => {
-    if (!canVote) return undefined;
-    let ignore = false;
-    // A vote that ended (it expired, or the group changed) drops out
-    client.removalVotes(chatId).then((list) => { if (!ignore) setVotes((list || []).filter((vote) => vote.current !== false)); })
-      .catch((error) => console.error('Couldn’t load votes:', error));
-    return () => { ignore = true; };
-  }, [canVote, client, chatId, e2ee.messages.length, voteVersion]);
-  // Votes don't arrive as messages: look again every so often while the room is visible, and when it comes back
-  useWhileVisible(() => setVoteVersion((n) => n + 1), VOTES_POLL_MS, canVote);
+  const { votes, reload: reloadVotes } = useRemovalVotes(chatId, client, canVote);
   // One loader per photo message, kept, so a bubble doesn't fetch again on every render
   const mediaLoaders = useRef(new Map());
   const loadMedia = useCallback((messageId) => {
@@ -159,8 +95,6 @@ const Room = ({ chatId }) => {
   }, [friendId, isJoined, isE2ee, client, chatId]);
   const isFriendCheckOpen = friendId != null && isJoined && isFriendChat !== true && !isMismatchAccepted;
 
-  const [newMessage, setNewMessage] = useState('');
-  const [isSending, setIsSending] = useState(false);
   // share | members | requests | settings; the chat list's "Chat info" opens the room with settings showing
   const [openSheet, setOpenSheet] = useState(location.state?.openSheet ?? null);
   // A sheet opened from Chat info (Members, Requests, Invite) gets a back arrow to it; opened anywhere else, only Close
@@ -172,11 +106,8 @@ const Room = ({ chatId }) => {
   const [confirming, setConfirming] = useState(null); // deleteChat | leave | reset | { remove: member } | { deleteForEveryone: message }
   const [isBusy, setIsBusy] = useState(false);
   const [requestBusy, setRequestBusy] = useState(null);
-  const [isCopied, setIsCopied] = useState(false);
   const [messageOptions, setMessageOptions] = useState(null); // the message whose menu is open
   const [optionsPoint, setOptionsPoint] = useState(null); // where it was right-clicked (Menu.js), or null for a sheet
-  const [keyGate, setKeyGate] = useState(null); // [{ userId, status }] whose keys changed: asked before the next send
-  const inputRef = useRef(null);
   const deviceJoinRequestedRef = useRef(false);
   const blockedIds = useBlockedIds();
   const roomName = useRoomName(client, chatId, chat);
@@ -186,6 +117,7 @@ const Room = ({ chatId }) => {
   }, [client, chatId]);
 
   const refreshMessages = isE2ee ? e2ee.refresh : legacy.refresh;
+  const composer = useComposer(chatId, client, refreshMessages);
   const isMe = useCallback((member) => (userId ? member.id === userId : member.username === username), [userId, username]);
   const otherIds = (chat?.members || []).filter((member) => !isMe(member)).map((member) => member.id);
   const [newcomerIds, acknowledgeNewcomers] = useNewcomers(chatId, otherIds, isE2ee && isJoined && Array.isArray(chat?.members));
@@ -256,14 +188,6 @@ const Room = ({ chatId }) => {
     })().catch((error) => console.error('Couldn’t mark the chat read:', error));
   }, [client, chatId, isE2ee, isJoined, newestId]);
 
-  // Grow the composer with its content; CSS caps it at about five lines.
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
-  }, [newMessage, isJoined]);
-
   const closeOptions = () => setMessageOptions(null);
   // A long-press doesn't move focus: put it on the message first, so closing the menu returns there
   const openOptions = (message, element, point = null) => {
@@ -315,39 +239,11 @@ const Room = ({ chatId }) => {
     }
   };
 
-  // Photos: only where this device's encryption client can send them (E2EE, joined). Re-encoded and stripped of
-  // location data by the client before anything leaves the device.
-  const canSendPhotos = isE2ee && isJoined && typeof client?.sendPhoto === 'function';
-  const canSendFiles = isE2ee && isJoined && typeof client?.sendFile === 'function';
-  const clearAttachment = () => {
-    if (photo) URL.revokeObjectURL(photo.url);
-    setPhoto(null);
-    setFile(null);
-    setAttachError('');
-  };
-  const choosePhoto = async (picked) => {
-    clearAttachment();
-    try {
-      // Re-drawn and re-encoded here at once, so a photo that can't be sent says so before Send
-      setPhoto({ prepared: await preparePhoto(picked), url: URL.createObjectURL(picked) });
-    } catch (error) {
-      console.error('Couldn’t prepare the photo:', error);
-      setAttachError(error.message); // photo.js's own words: "Choose a photo", "That photo is too big", …
-    }
-  };
-  // The client's own limits, said before Send rather than after
-  const chooseFile = (picked) => {
-    clearAttachment();
-    if (picked.size === 0) setAttachError('That file is empty');
-    else if (picked.size > MAX_FILE_BYTES) setAttachError('Files can be up to 5 MB');
-    else setFile(picked);
-  };
-
   const handleStartVote = () => {
     const member = confirming.startVote;
     return runConfirmed(async () => {
       await client.startRemovalVote(chatId, member.id);
-      setVoteVersion((n) => n + 1);
+      await reloadVotes();
     }, 'Couldn’t start the vote.');
   };
   const handleVote = async (vote, agree) => {
@@ -362,88 +258,8 @@ const Room = ({ chatId }) => {
       // An ended vote says why in the client's words: "This vote has ended" or "The group changed, so this vote ended"
       showError(error.code === VOTE_ENDED ? error.message : `Couldn’t record your vote. ${RETRY}`);
     }
-    setVoteVersion((n) => n + 1);
+    reloadVotes();
   };
-
-  const handleSendMessage = async (e) => {
-    e?.preventDefault();
-    const text = newMessage.trim();
-    if ((!text && !photo && !file) || isSending) return;
-    setIsSending(true);
-    try {
-      if (isE2ee) {
-        // Someone here has a device key this device hasn't seen: ask once before sending to it (receiving never waits)
-        const changes = await client.keyChanges(chatId);
-        if (changes.length > 0) {
-          setKeyGate(changes);
-          return;
-        }
-        // A photo or file first (encrypted, uploaded and announced by the client), then any words as their own message
-        if (photo) await client.sendPhoto(chatId, photo.prepared);
-        if (file) await client.sendFile(chatId, file);
-        clearAttachment();
-        if (text) await client.send(chatId, text);
-      } else {
-        if (!plaintextAllowed) throw new Error('Refusing to send without end-to-end encryption');
-        const result = await apiFetch(`/api/chats/${chatId}/messages`, { method: 'POST', form: { message: text } });
-        if (!result.ok) throw new Error(result.error);
-      }
-      setNewMessage('');
-      await refreshMessages();
-    } catch (error) {
-      console.error('Error sending message:', error);
-      const what = (photo && 'photo') || (file && 'file') || 'message';
-      showError(`Couldn’t send the ${what}. ${RETRY}`);
-    } finally {
-      setIsSending(false);
-    }
-  };
-
-  const handleSendAnyway = async () => {
-    const userIds = keyGate.map((change) => change.userId);
-    setKeyGate(null);
-    try {
-      await client.acceptKeys(chatId, userIds);
-    } catch (error) {
-      console.error('Couldn’t accept the new safety numbers:', error);
-      showError(`Couldn’t send the message. ${RETRY}`);
-      return;
-    }
-    handleSendMessage();
-  };
-
-  const handleComposerKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      handleSendMessage();
-    }
-  };
-
-  const handleCopyCode = async () => {
-    try {
-      const code = joinCodeWithKey(chat.join_code, roomName.nameKey);
-      await copyText(code);
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), COPIED_MS);
-      showSuccess('Join code copied');
-    } catch (error) {
-      console.error('Copy failed:', error);
-      showError('Couldn’t copy the join code. Select it and copy it instead.');
-    }
-  };
-
-  // "Allow more than 2 people": a group starts as two, and the server lets no one else in until the owner turns this on
-  const setAllowMore = async (isOn) => {
-    const result = await apiFetch(`/api/chats/${chatId}/settings`, { method: 'POST', json: { is_group: isOn } });
-    if (!result.ok) {
-      showError(`Couldn’t change the setting. ${RETRY}`);
-      return false;
-    }
-    setChat((prev) => ({ ...prev, is_group: result.data.chat.is_group }));
-    showSuccess(result.data.chat.is_group ? 'Group chat turned on' : 'Group chat turned off');
-    return true;
-  };
-  const handleGroupToggle = (e) => setAllowMore(e.target.checked);
 
   const closeConfirm = useCallback(() => setConfirming(null), []);
 
@@ -522,13 +338,7 @@ const Room = ({ chatId }) => {
     }, `Couldn’t remove ${member.username}.`);
   };
 
-  // isAllowed: the owner just turned on "Allow more than 2 people" for this request
-  const handleJoinRequest = async (request, action, isAllowed = false) => {
-    // Approving someone into a chat still set to two people: ask the owner to open it up, or they'd never get in
-    if (action === 'approve' && !isAllowed && isOwner && request.needs_group) {
-      setConfirming({ allowMore: request });
-      return;
-    }
+  const handleJoinRequest = async (request, action) => {
     setRequestBusy({ id: request.id, action });
     try {
       if (action === 'decline') {
@@ -592,6 +402,7 @@ const Room = ({ chatId }) => {
   const peer = chat.peer || null; // a chat with a friend: shown as them, never gains members
   const roomTitle = roomName.resolved?.text || 'Encrypted chat';
   const canOpenInfo = isE2ee && isJoined;
+  const isAlone = canOpenInfo && !peer && isOwner && memberCount === 1; // nobody finds the way in without its code
   const legacyMessages = legacy.messages.map((m) => ({
     // senderId too: runs (names, times) and blocking follow the account, as in end-to-end encrypted chats
     id: m.id, text: m.text, timestamp: m.timestamp, sender: m.sender, senderId: m.sender_id,
@@ -612,94 +423,12 @@ const Room = ({ chatId }) => {
   const nameOf = (id) => (chat.members || []).find((member) => member.id === id)?.username || 'Someone';
 
   const renderBody = () => {
-    if (isDowngraded) {
-      return (
-        <RoomNotice title="Encryption warning">
-          <p>Shield’s server now says this chat isn’t end-to-end encrypted, but this browser holds its encryption keys.</p>
-          <p>To protect you, sending is turned off here. Nothing was sent without encryption.</p>
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && e2eeError) {
-      return (
-        <RoomNotice title="Encrypted chats are unavailable">
-          <p>{e2eeError}</p>
-          {retryE2EE && <button type="button" className="btn btn-secondary" onClick={retryE2EE}>Try again</button>}
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && (!ready || e2ee.status === 'loading')) return <Spinner label="Loading messages" />;
-    if (isE2ee && e2ee.status === 'pending' && needsPassword) {
-      return (
-        // Signed in without the password here, or the page reloaded before the device signed itself
-        <RoomNotice title="Connecting this device">
-          <PasswordUnlock />
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && e2ee.status === 'pending') {
-      return (
-        // Nobody approves anything: the device joins by itself (external commit), or a member's device adds it
-        <RoomNotice title="Connecting this device">
-          <p>This device joins the chat by itself in a moment. Nobody has to approve it.</p>
-          <p>Earlier messages won’t appear here.</p>
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && e2ee.status === 'unconfirmed') {
-      return (
-        // A friend chat whose redeemer couldn't prove they held one of this device's friend codes (friendship.js)
-        <RoomNotice title="Couldn’t confirm this friend">
-          <p>This chat says you added each other with a friend code, but this device couldn’t confirm that code was one
-            you made. It won’t join the chat.</p>
-          <p>If you did give them a code, make a new one on this device and ask them to add you again.</p>
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && e2ee.status === 'replaced') {
-      return (
-        // This device was replaced while its own sign-in never ended: nobody here switched devices (re-audit N1)
-        <RoomNotice title="Another device joined this chat as you">
-          <p>Device #{e2ee.replaced?.byDeviceId ?? '?'} took this device’s place in the chat while you were still signed in
-            here. If that wasn’t you, change your password now and remove that device in Account → Devices.</p>
-          <button type="button" className="btn btn-secondary"
-            onClick={() => client.rejoin(chatId).then(() => e2ee.refresh(), (error) => console.error('Couldn’t rejoin:', error))}>
-            That was me: use this device again
-          </button>
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && e2ee.status === 'removed') {
-      return (
-        // The server still lets us in, so we weren't removed: a device we signed in on later replaced this one
-        <RoomNotice title="Rejoining this chat">
-          <p>You signed in on another device, which took this one’s place in the chat. It’s rejoining by itself now.</p>
-          <p>Messages it already had are kept.</p>
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && e2ee.status === 'broken' && brokenBy) {
-      return (
-        // No reset offered: it would erase this browser's pins, and a fresh device would then trust the fake one
-        <RoomNotice title="This browser can’t read this chat anymore">
-          <p>
-            <bdi>{brokenBy}</bdi>’s device wasn’t signed by their account, so Shield stopped following this chat on
-            this device. That device can’t read your messages.
-          </p>
-          <p>
-            Tell <bdi>{brokenBy}</bdi> outside Shield. Then start a new chat with the people you trust, and compare
-            safety numbers there.
-          </p>
-        </RoomNotice>
-      );
-    }
-    if (isE2ee && e2ee.status === 'error') {
-      return (
-        <RoomNotice title="Couldn’t load messages">
-          <p>Check your connection. Shield keeps trying in the background.</p>
-        </RoomNotice>
-      );
-    }
+    const notice = roomStatusNotice({
+      isE2ee, isDowngraded, isReady: ready, status: e2ee.status, replacedBy: e2ee.replaced?.byDeviceId, brokenBy, needsPassword,
+      error: e2eeError, onRetry: retryE2EE,
+      onRejoin: () => client.rejoin(chatId).then(() => e2ee.refresh(), (error) => console.error('Couldn’t rejoin:', error)),
+    });
+    if (notice) return notice;
     if (isFriendCheckOpen && isFriendChat === undefined) return <Spinner label="Checking this chat" />;
     if (isFriendCheckOpen) {
       return (
@@ -727,35 +456,8 @@ const Room = ({ chatId }) => {
           <RepairNotice isOwner={isOwner} ownerName={ownerName} isBusy={isBusy} onRepair={handleRepair}
             onLeave={chat.kind === 'direct' ? undefined : () => setConfirming('leave')} />
         )}
-        {changedContacts.length > 0 && (
-          <p className="room-legacy-note room-security-alert" role="alert">
-            {changedContacts.map((member) => member.username).join(', ')}
-            {changedContacts.length === 1 ? '’s safety number has' : '’ safety numbers have'} changed since you
-            verified. Compare again in Members before sharing anything sensitive.
-          </p>
-        )}
-        {patternChanges.length > 0 && (
-          <p className="room-legacy-note room-pattern-note" role="status">
-            {patternChanges.map((member) => member.username).join(' and ')} changed
-            {patternChanges.length === 1 ? ' their pattern' : ' their patterns'}. Patterns help you recognise
-            people; safety numbers are what prove who they are.
-          </p>
-        )}
-        {showVerifyNudge && (
-          <div className="room-legacy-note" role="note">
-            <p>
-              {newcomers.map((member) => member.username).join(', ')} joined. Compare safety numbers with
-              {newcomers.length === 1 ? ' them' : ' each of them'} in Members, in person or on a call, before sharing
-              anything private.
-            </p>
-            <div className="room-note-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpenSheet('members')}>
-                Verify people
-              </button>
-              <button type="button" className="btn btn-quiet btn-sm" onClick={acknowledgeNewcomers}>Not now</button>
-            </div>
-          </div>
-        )}
+        <RoomAlerts changedContacts={changedContacts} patternChanges={patternChanges} newcomers={showVerifyNudge ? newcomers : []}
+          onVerify={() => setOpenSheet('members')} onDismissNewcomers={acknowledgeNewcomers} />
         <RemovalVotes
           votes={votes.map((v) => ({ ...v, startedBy: typeof v.startedBy === 'number' ? nameOf(v.startedBy) : v.startedBy }))}
           onVote={handleVote}
@@ -769,7 +471,15 @@ const Room = ({ chatId }) => {
           loadMedia={typeof client?.mediaFor === 'function' ? loadMedia : undefined}
           loadFile={typeof client?.fileFor === 'function' ? loadFile : undefined}
           onSafetyNumber={isE2ee && isJoined ? () => setOpenSheet('members') : undefined}
-          empty={(
+          empty={isAlone ? (
+            <div className="empty-state room-empty">
+              <h2>It’s just you here</h2>
+              <p>Share the join code with people you trust. You approve each of them before they can read anything.</p>
+              <button type="button" className="btn btn-primary" onClick={() => setOpenSheet('share')}>
+                <FontAwesomeIcon icon="user-plus" aria-hidden="true" /> Invite people
+              </button>
+            </div>
+          ) : (
             <div className="empty-state room-empty">
               <h2>No messages yet</h2>
               <p>{isE2ee ? 'History lives on your devices: a new browser starts empty.' : 'This older chat is read-only.'}</p>
@@ -818,6 +528,9 @@ const Room = ({ chatId }) => {
           </div>
         </div>
         <div className="room-actions">
+          {isAlone && messages.length > 0 && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpenSheet('share')}>Invite</button>
+          )}
           {requestCount > 0 && (
             <button type="button" className="btn btn-secondary btn-sm room-requests" onClick={() => setOpenSheet('requests')}>
               Requests <span className="badge badge-accent">{requestCount}</span>
@@ -835,76 +548,11 @@ const Room = ({ chatId }) => {
         </p>
       )}
       {isJoined && isE2ee && !isFriendCheckOpen && (
-        <form className="room-composer" onSubmit={handleSendMessage}>
-          {canSendPhotos && <AttachButton canFile={canSendFiles} onPhoto={choosePhoto} onFile={chooseFile} disabled={isSending} />}
-          {attachError && <p className="room-photo-error" role="alert">{attachError}</p>}
-          {photo && (
-            <div className="room-photo-preview">
-              <img src={photo.url} alt="" />
-              <button type="button" className="btn-icon" aria-label="Remove the photo" onClick={clearAttachment} disabled={isSending}>
-                <FontAwesomeIcon icon="times" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-          {file && (
-            <div className="room-photo-preview room-file-preview">
-              <span className="file-icon" aria-hidden="true"><FontAwesomeIcon icon="file" /></span>
-              <span className="file-main">
-                <span className="file-name"><bdi>{file.name}</bdi></span>
-                <span className="file-size">{fileSize(file.size)}</span>
-              </span>
-              <button type="button" className="btn-icon" aria-label="Remove the file" onClick={clearAttachment} disabled={isSending}>
-                <FontAwesomeIcon icon="times" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-          <textarea
-            ref={inputRef}
-            rows={1}
-            className="form-control room-input"
-            value={newMessage}
-            onChange={(e) => setNewMessage(e.target.value)}
-            onKeyDown={handleComposerKeyDown}
-            maxLength={isE2ee ? MAX_E2EE_LENGTH : undefined}
-            placeholder="Message"
-            aria-label="Message"
-          />
-          <button
-            type="submit"
-            className="btn btn-primary btn-icon-primary"
-            disabled={isSending || (!newMessage.trim() && !photo && !file)}
-            aria-label="Send"
-          >
-            <FontAwesomeIcon icon={isSending ? 'sync' : 'paper-plane'} className={isSending ? 'btn-spinner' : undefined} aria-hidden="true" />
-          </button>
-        </form>
+        <RoomComposer composer={composer} client={client} nameOf={nameOf} onCheckPeople={() => setOpenSheet('members')} />
       )}
 
       {openSheet === 'share' && (
-        <Sheet title="Invite people" onClose={closeSheets} onBack={backToInfo} backLabel="Chat info">
-          <div className="form-group">
-            <p className="form-label">Join code</p>
-            <div className="code-display">
-              <JoinCode code={joinCodeWithKey(chat.join_code, roomName.nameKey)} />
-              <button type="button" className="btn-icon" onClick={handleCopyCode} aria-label="Copy join code">
-                <FontAwesomeIcon icon={isCopied ? 'check' : 'copy'} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-          {isOwner && (
-            <label className="check">
-              <input type="checkbox" checked={!!chat.is_group} onChange={handleGroupToggle} />
-              <span>Allow more than 2 people (group chat)</span>
-            </label>
-          )}
-          <p className="form-text">
-            {isE2ee
-              ? `Only share this code with people you trust. A member approves each person before they can read anything.${
-                roomName.nameKey ? ' The part after the dot unlocks the chat’s name; Shield’s server never sees it.'
-                  : ' This device doesn’t hold the chat’s name key, so people who join with this code won’t see its name.'}`
-              : 'Only share this code with people you trust. Anyone with it can join.'}
-          </p>
-        </Sheet>
+        <InviteSheet joinCode={chat.join_code} nameKey={roomName.nameKey} isE2ee={isE2ee} onClose={closeSheets} onBack={backToInfo} />
       )}
 
       {/* Hidden while a confirmation is open so one Escape doesn't close both. */}
@@ -976,29 +624,6 @@ const Room = ({ chatId }) => {
         />
       )}
 
-      {confirming?.deleteForEveryone && (
-        <ConfirmDialog
-          danger
-          title="Delete for everyone?"
-          body="Deletes it from everyone’s devices in this chat. Anyone who already saw or copied it keeps it."
-          confirmLabel="Delete for everyone"
-          onConfirm={() => { setConfirming(null); deleteMessage(confirming.deleteForEveryone, 'everyone'); }}
-          onCancel={closeConfirm}
-        />
-      )}
-
-      {keyGate && (
-        // A verified person's change, or a new account key, leads with checking; either way the draft stays until you choose
-        <ConfirmDialog
-          {...keyGateWords(keyGate, nameOf)}
-          confirmLabel="Send anyway"
-          cancelPrimary={keyGate.some((change) => change.status === 'changed' || change.newAccountKey)}
-          onCancel={() => { setKeyGate(null); setOpenSheet('members'); }}
-          onDismiss={() => setKeyGate(null)}
-          onConfirm={handleSendAnyway}
-        />
-      )}
-
       {openSheet === 'requests' && (
         <JoinRequestsSheet
           requests={joinRequests.requests}
@@ -1006,89 +631,23 @@ const Room = ({ chatId }) => {
           busy={requestBusy}
           onApprove={(request) => handleJoinRequest(request, 'approve')}
           onDecline={(request) => handleJoinRequest(request, 'decline')}
-          isOwner={isOwner}
-          ownerName={ownerName}
-          onAllowMore={async (request) => { if (await setAllowMore(true)) await handleJoinRequest(request, 'approve', true); }}
           onClose={closeSheets}
           onBack={backToInfo}
         />
       )}
 
-      {confirming?.allowMore && (
-        <ConfirmDialog
-          busy={isBusy}
-          title="Let more than 2 people into this chat?"
-          body={`Turns on Allow more than 2 people, then approves ${confirming.allowMore.username}.`}
-          confirmLabel="Turn on and approve"
-          onConfirm={() => runConfirmed(async () => {
-            if (await setAllowMore(true)) await handleJoinRequest(confirming.allowMore, 'approve', true);
-          }, 'Couldn’t approve.')}
-          onCancel={closeConfirm}
-        />
-      )}
-
-      {confirming?.startVote && (
-        <ConfirmDialog
-          busy={isBusy}
-          title={`Start a vote to remove ${confirming.startVote.username}?`}
-          body={`Everyone else in the group has to agree. ${confirming.startVote.username} isn’t shown the vote.`}
-          confirmLabel="Start vote"
-          onConfirm={handleStartVote}
-          onCancel={closeConfirm}
-        />
-      )}
-
-      {confirming?.deleteAndBlock && (
-        <ConfirmDialog
-          danger
-          busy={isBusy}
-          title={`Delete chat and block ${confirming.deleteAndBlock.username}?`}
-          body={`Deletes this chat and its messages for both of you. ${confirming.deleteAndBlock.username}’s device erases it the next time it’s online. Anything they already saw or copied stays with them. They’re blocked and aren’t told.`}
-          confirmLabel="Delete and block"
-          onConfirm={handleDeleteAndBlock}
-          onCancel={closeConfirm}
-        />
-      )}
-
-      {confirming === 'deleteChat' && (
-        <ConfirmDialog
-          danger
-          busy={isBusy}
-          title="Delete this chat?"
-          body="Everyone in it loses the chat and its messages. This can’t be undone."
-          confirmLabel="Delete chat"
-          onConfirm={handleDeleteChat}
-          onCancel={closeConfirm}
-        />
-      )}
-
-      {confirming === 'leave' && (
-        <ConfirmDialog
-          danger
-          busy={isBusy}
-          title="Leave this chat?"
-          body="You’ll stop receiving its messages, and the ones on this device are deleted. To come back, you’d need the join code and a member’s approval."
-          confirmLabel="Leave chat"
-          onConfirm={handleLeave}
-          onCancel={closeConfirm}
-        />
-      )}
-
-      {confirming?.remove && (
-        <ConfirmDialog
-          danger
-          busy={isBusy}
-          title={`Remove ${confirming.remove.username}?`}
-          body={confirming.brokeChat
-            ? 'The chat is repaired. According to Shield’s server, they sent the change that stopped this chat. If you keep them, they could do it again.'
-            : isE2ee
-            ? 'Their devices are removed from the chat’s encryption and can’t read new messages.'
-            : 'They’ll lose access to this chat and its messages.'}
-          confirmLabel="Remove"
-          onConfirm={handleRemoveMember}
-          onCancel={closeConfirm}
-        />
-      )}
+      <RoomDialogs
+        confirming={confirming}
+        isBusy={isBusy}
+        isE2ee={isE2ee}
+        onCancel={closeConfirm}
+        onDeleteForEveryone={(message) => { setConfirming(null); deleteMessage(message, 'everyone'); }}
+        onStartVote={handleStartVote}
+        onDeleteAndBlock={handleDeleteAndBlock}
+        onDeleteChat={handleDeleteChat}
+        onLeave={handleLeave}
+        onRemove={handleRemoveMember}
+      />
     </div>
   );
 };

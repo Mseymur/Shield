@@ -5,7 +5,7 @@ from pathlib import Path
 import e2ee
 from test_e2ee import (FAKE_SIGNATURE, app_blob, commit_blob, device, register, request_and_approve, reset_rate_limits, setup_pair,
                        upload_key_packages)
-from test_media import sql
+from conftest import sql
 from test_selfjoin import public_commit
 
 

@@ -12,7 +12,7 @@ from flask import Blueprint, jsonify, request
 
 import e2ee
 from contacts import direct_peer
-from db import db, utc_now
+from db import db
 from keys import decrypt_text
 from security import is_chat_member, is_rate_limited, json_body, require_login, secure_equals, too_many_requests
 
@@ -93,7 +93,7 @@ def chat_summary(row, user_id, member_count, message_count=0, peer=None, last_me
         'message_count': message_count,
         'created_at': row['created_at'].isoformat() if row['created_at'] else None,
         'is_owner': row['user1_id'] == user_id,
-        'is_group': bool(row['is_group']),
+        'is_group': bool(row['is_group']),  # older chats only; an encrypted chat goes by its kind
         'is_e2ee': bool(row['is_e2ee']),
         'kind': row['kind'],
     }
@@ -147,7 +147,6 @@ def create_chat(user_id):
     name_ct = encrypted_name(request.form.get('name_ct'))
     if not name_ct:
         return jsonify({'error': 'Chat names are encrypted on your device. Update Shield and try again.'}), 400
-    is_group = request.form.get('is_group', '0') == '1'
     kind = request.form.get('kind', 'group')
     if kind not in CHAT_KINDS:
         return jsonify({'error': 'Choose a group or a community'}), 400
@@ -156,8 +155,8 @@ def create_chat(user_id):
     with db() as cur:
         cur.execute(f'''
             INSERT INTO chats (encryption_key, join_token, name_ct, user1_id, is_group, is_e2ee, kind)
-            VALUES (NULL, %s, %s, %s, %s, TRUE, %s) RETURNING {CHAT_COLUMNS.replace('c.', '')}
-        ''', (secrets.token_urlsafe(16), name_ct, user_id, is_group, kind))
+            VALUES (NULL, %s, %s, %s, TRUE, TRUE, %s) RETURNING {CHAT_COLUMNS.replace('c.', '')}
+        ''', (secrets.token_urlsafe(16), name_ct, user_id, kind))
         row = cur.fetchone()
     return jsonify({'success': True, 'chat': chat_summary(row, user_id, member_count=1)})
 
@@ -254,7 +253,7 @@ def _members(cur, row):
 def get_chat(user_id, chat_id):
     with db() as cur:
         if not is_chat_member(cur, chat_id, user_id):
-            return jsonify({'error': 'Chat not found or access denied'}), 404
+            return jsonify({'error': 'Chat not found or access denied', 'code': 'no_chat'}), 404
         cur.execute(f'SELECT {CHAT_COLUMNS}, c.mls_epoch FROM chats c WHERE c.chat_id = %s', (chat_id,))
         row = cur.fetchone()
         members = _members(cur, row)
@@ -271,7 +270,7 @@ def get_chat(user_id, chat_id):
 def _legacy_chat(cur, chat_id, user_id, lock=''):
     """(row, error) for a legacy chat the user belongs to; E2EE chats never expose a server key."""
     if not is_chat_member(cur, chat_id, user_id):
-        return None, (jsonify({'error': 'Chat not found or access denied'}), 404)
+        return None, (jsonify({'error': 'Chat not found or access denied', 'code': 'no_chat'}), 404)
     cur.execute(f'SELECT encryption_key, is_e2ee FROM chats WHERE chat_id = %s {lock}', (chat_id,))
     row = cur.fetchone()
     if row['is_e2ee']:
@@ -354,33 +353,11 @@ def _is_own_direct_chat(cur, chat_id, user_id):
     return cur.fetchone() is not None
 
 
-def _check_group_toggle(cur, chat_id, make_group):
-    """Error response if flipping is_group would hide members who keep access, or freeze an E2EE group."""
-    cur.execute('''SELECT c.is_e2ee, c.user2_id, (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id = c.chat_id) AS n
-                   FROM chats c WHERE c.chat_id = %s''', (chat_id,))
-    row = cur.fetchone()
-    if make_group:
-        if row['user2_id'] is not None and not row['is_e2ee']:
-            # Move the direct-chat partner into the group membership list so they stay visible and removable
-            cur.execute('''INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (%s, %s, %s)
-                           ON CONFLICT (chat_id, user_id) DO NOTHING''', (chat_id, row['user2_id'], utc_now()))
-            cur.execute('UPDATE chats SET user2_id = NULL WHERE chat_id = %s', (chat_id,))
-        return None
-    if row['is_e2ee'] and row['n'] > 1:
-        return jsonify({'error': 'A direct chat holds two people; remove members first'}), 409
-    if not row['is_e2ee'] and row['n'] > 0:
-        return jsonify({'error': 'Remove group members before turning group chat off'}), 409
-    return None
-
-
 @bp.route('/<int:chat_id>/settings', methods=['POST'])
 @require_login
 def update_settings(user_id, chat_id):
     data = json_body()
     updates, params = [], []
-    if 'is_group' in data:
-        updates.append('is_group = %s')
-        params.append(bool(data['is_group']))
     if 'name_ct' in data:  # renaming: the new name is encrypted on the owner's device too
         name_ct = encrypted_name(data['name_ct'])
         if not name_ct:
@@ -396,10 +373,6 @@ def update_settings(user_id, chat_id):
             return error
         if row['kind'] == 'direct':
             return jsonify({'error': 'A chat with a friend stays between the two of you'}), 409
-        if 'is_group' in data:
-            error = _check_group_toggle(cur, chat_id, bool(data['is_group']))
-            if error:
-                return error
         cur.execute(f'''UPDATE chats SET {', '.join(updates)} WHERE chat_id = %s
                         RETURNING chat_id, chat_name, name_ct, is_group, user1_id''', (*params, chat_id))
         row = cur.fetchone()

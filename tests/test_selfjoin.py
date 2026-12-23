@@ -92,3 +92,39 @@ def test_only_a_member_can_self_join_and_only_with_a_new_member_commit():
     assert r.status_code == 404
     # A public message only ever comes in as a self-join
     assert bob.post(url(chat, '/commits'), json={'epoch': 1, 'commit': public_commit(chat['id'], 1)}).status_code == 400
+
+
+def test_group_info_counts_against_the_daily_storage_by_what_it_adds(monkeypatch):
+    import e2ee
+    alice, _, _, _, chat = joined_pair()
+    monkeypatch.setattr(e2ee, 'MAX_STORED_BYTES_PER_DAY', 3000)
+    big = {'epoch': 1, 'group_info': group_info(b'x' * 1500)}
+    for _ in range(4):  # the same size again adds nothing
+        assert alice.put(url(chat, '/group-info'), json=big).status_code == 200
+    full = alice.put(url(chat, '/group-info'), json={'epoch': 1, 'group_info': group_info(b'x' * 4000)})
+    assert full.status_code == 429 and 'day' in full.get_json()['error']
+    monkeypatch.setattr(e2ee, 'MAX_GROUP_INFO_BYTES', 1000)
+    assert alice.put(url(chat, '/group-info'), json=big).status_code == 400
+
+
+def test_a_404_says_in_a_code_that_it_is_shield_speaking():
+    """Devices act on these codes alone: any proxy or missing route answers 404 too (frontend/src/e2ee/codes.js)."""
+    from test_security import register
+    alice, _, _, _, chat = joined_pair()
+    outsider, _ = register('mallory')
+    gone = '/api/e2ee/devices/999999/key-packages'
+    assert outsider.get(f'{gone}/count').get_json()['code'] == 'unknown_device'
+    assert outsider.post(gone, json={'key_packages': []}).status_code == 400
+    assert outsider.get(url(chat, '/messages')).get_json()['code'] == 'no_chat'
+    assert outsider.get(f"/api/chats/{chat['id']}").get_json()['code'] == 'no_chat'
+    assert outsider.get('/api/account/backup').get_json()['code'] == 'no_backup'
+    assert 'code' not in outsider.get('/api/nothing-here').get_json()
+
+
+def test_a_server_put_back_from_a_backup_never_tells_devices_a_chat_is_gone(monkeypatch):
+    from test_security import register
+    _, _, _, _, chat = joined_pair()
+    outsider, _ = register('mallory')
+    monkeypatch.setenv('KEEP_DEVICE_CHATS', '1')
+    answer = outsider.get(url(chat, '/messages'))
+    assert answer.status_code == 404 and 'code' not in answer.get_json()

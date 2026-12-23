@@ -18,6 +18,16 @@
     "electron-builder": "26.18.0",
     "playwright-core": "1.64.1"
   },
+  "overrides": {
+    "tar": "8.0.2",
+    "app-builder-lib": {
+      "semver": "7.8.6",
+      "minimatch": "11.0.10"
+    },
+    "@electron/universal": {
+      "minimatch": "11.0.10"
+    }
+  },
   "build": {
     "appId": "app.shield.desktop",
     "productName": "Shield",

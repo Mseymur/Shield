@@ -6,12 +6,15 @@ import {
   clientStateDecoder, clientStateEncoder, contentTypes, createApplicationMessage, createCommit, createGroup,
   createGroupInfoWithExternalPubAndRatchetTree, decode, decodeClientStateV1, defaultCapabilities, defaultCredentialTypes,
   defaultKeyPackageEqualityConfig, defaultKeyRetentionConfig, defaultPaddingConfig, defaultProposalTypes, encode,
-  generateKeyPackageWithKey, getCiphersuiteImpl, joinGroup, joinGroupExternal, mlsMessageDecoder, mlsMessageEncoder,
+  generateKeyPackageWithKey, joinGroup, joinGroupExternal, mlsMessageDecoder, mlsMessageEncoder,
   nodeTypes, processPrivateMessage, processPublicMessage, protocolVersions, senderTypes, wireformats, zeroOutUint8Array,
 } from 'ts-mls';
-import { verifyDevice } from './accountKey.js';
+import {
+  SUITE_NAME, certificateMessage, decodeIdentity, encodeIdentity, fromB64, getSuite, toB64, verifyCredential,
+} from './identity.js';
 
-export const SUITE_NAME = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
+export { SUITE_NAME, certificateMessage, decodeIdentity, encodeIdentity, fromB64, getSuite, toB64, verifyCredential };
+
 const MLS_VERSION = protocolVersions.mls10;
 const DAY_SECONDS = 86400;
 const KEY_PACKAGE_LIFETIME_DAYS = 60; // review #10: a leaked unused init key must not stay valid forever
@@ -20,9 +23,6 @@ const MAX_TOTAL_LIFETIME_DAYS = 90;
 const PADDING_BUCKETS = [256, 1024, 4096, 16384]; // review #11: hide message length beyond these buckets
 const utf8 = new TextEncoder();
 const fromUtf8 = new TextDecoder();
-
-let suitePromise;
-export const getSuite = () => (suitePromise ??= getCiphersuiteImpl(SUITE_NAME));
 
 // ts-mls takes its configuration on every call; Shield's states carry theirs (makeClientConfig) as clientConfig, which
 // is never serialized
@@ -36,57 +36,6 @@ const decodeMessage = (bytes) => {
   return message?.version === MLS_VERSION ? message : undefined;
 };
 const encodeMessage = (message) => encode(mlsMessageEncoder, message);
-
-const B64_CHUNK = 0x8000; // spreading a whole commit into fromCharCode overflows the call stack
-
-export function toB64(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += B64_CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + B64_CHUNK));
-  }
-  return btoa(binary);
-}
-export const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-
-// ---- identity: server-signed device certificates are our MLS Authentication Service ----
-
-export const certificateMessage = (userId, username, deviceId, signatureKeyB64) =>
-  utf8.encode(`shield-device-v1\n${userId}\n${username}\n${deviceId}\n${signatureKeyB64}`);
-
-// accountKey / accountSig (docs/security/account-keys.md): the person's account key and its signature over this
-// device. Present on devices signed in with a password since account keys; older devices don't have them yet.
-export const encodeIdentity = ({ userId, username, deviceId, certificate, accountKey, accountSig }) => utf8.encode(JSON.stringify({
-  v: 1, u: userId, n: username, d: deviceId, c: certificate,
-  ...(accountKey !== undefined ? { a: accountKey } : {}), ...(accountSig !== undefined ? { s: accountSig } : {}),
-}));
-
-export function decodeIdentity(bytes) {
-  try {
-    const { v, u, n, d, c, a, s } = JSON.parse(fromUtf8.decode(bytes));
-    const valid = v === 1 && Number.isInteger(u) && typeof n === 'string' && Number.isInteger(d) && typeof c === 'string'
-      && (a === undefined || typeof a === 'string') && (s === undefined || typeof s === 'string');
-    if (!valid) return null;
-    return { userId: u, username: n, deviceId: d, certificate: c, ...(a !== undefined || s !== undefined ? { accountKey: a, accountSig: s } : {}) };
-  } catch {
-    return null;
-  }
-}
-
-export async function verifyCredential(credential, signaturePublicKey, serverPublicKey) {
-  const id = credential.credentialType === defaultCredentialTypes.basic ? decodeIdentity(credential.identity) : null;
-  if (!id) return false;
-  const suite = await getSuite();
-  const message = certificateMessage(id.userId, id.username, id.deviceId, toB64(signaturePublicKey));
-  if (!(await suite.signature.verify(serverPublicKey, message, fromB64(id.certificate)))) return false;
-  // Every device carries its account key's signature over it (account-keys.md): a device without one, or with one
-  // that doesn't verify, is one only a server could make. Refused wherever it appears: an add, a self-join, a Welcome
-  try {
-    return typeof id.accountKey === 'string' && typeof id.accountSig === 'string'
-      && verifyDevice(fromB64(id.accountKey), id.accountSig, id.userId, id.deviceId, toB64(signaturePublicKey));
-  } catch {
-    return false;
-  }
-}
 
 // ts-mls's check of every credential entering a group. oldCredential is the leaf being replaced: by the same device (a
 // key refresh) or by the same person's new device (joinExternal). So here only the person must match; a key refresh

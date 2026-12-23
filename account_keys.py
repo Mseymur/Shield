@@ -120,11 +120,12 @@ def set_account_key(user_id):
 def change_auth(cur, user_id, old_stored, new_auth, new_salt, sealed):
     """Change-password in one statement: the new `auth` hash, its salt and the account key sealed with the new
     password's key, only if the stored hash is still the one just checked (two changes at once can't leave a hash and
-    a sealed key from different passwords: re-review #6). False when another change got there first."""
+    a sealed key from different passwords: re-review #6). False when another change got there first. An account with a
+    key must send it sealed again: left under the old password, nothing could ever open it."""
     if sealed is not None and _b64(sealed, length=SEALED_BYTES) is None:
         raise ValueError('sealed')
     cur.execute('''UPDATE users SET password = %s, kdf_salt = %s,
                           account_key_sealed = CASE WHEN %s::text IS NULL THEN account_key_sealed ELSE %s END
-                   WHERE id = %s AND password = %s''',
-                (hash_auth(new_auth), new_salt, sealed, sealed and encrypt_text(sealed), user_id, old_stored))
+                   WHERE id = %s AND password = %s AND (%s::text IS NOT NULL OR account_key_sealed IS NULL)''',
+                (hash_auth(new_auth), new_salt, sealed, sealed and encrypt_text(sealed), user_id, old_stored, sealed))
     return cur.rowcount == 1

@@ -17,9 +17,11 @@ import e2ee
 import account
 import media
 import passkeys
+import pulse
 import removal_votes
 import safety
 import terms
+from db import close_idle_connection
 from error_handlers import register_error_handlers
 from migrate import housekeeping, migrate
 from security import init_security, secure_equals
@@ -45,6 +47,7 @@ app.config.update(
 )
 
 register_error_handlers(app)
+app.teardown_appcontext(close_idle_connection)
 init_security(app)
 client_policy.init_client_policy(app)  # after the session checks: 401/423 still come first
 terms.init_terms(app)  # likewise
@@ -68,6 +71,7 @@ app.register_blueprint(safety.bp)
 app.register_blueprint(contacts.bp)
 app.register_blueprint(removal_votes.bp)
 app.register_blueprint(media.bp)
+app.register_blueprint(pulse.bp)
 
 
 @app.route('/api/internal/housekeeping', methods=['GET'])

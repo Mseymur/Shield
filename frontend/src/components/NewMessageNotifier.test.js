@@ -128,3 +128,12 @@ test('off, or signed out: nothing is checked', async () => {
   await later();
   expect(mockApi).not.toHaveBeenCalled();
 });
+
+test('after ten quiet minutes in the background it asks once a minute', async () => {
+  await start();
+  await lookAway();
+  await act(async () => { await vi.advanceTimersByTimeAsync(11 * 60_000); });
+  mockApi.mockClear();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+  expect(mockApi).toHaveBeenCalledTimes(5);
+});

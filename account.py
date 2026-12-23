@@ -154,7 +154,7 @@ def get_backup(user_id):
         cur.execute('SELECT backup, updated_at FROM history_backups WHERE user_id = %s', (user_id,))
         row = cur.fetchone()
     if not row:
-        return jsonify({'error': 'No backup'}), 404
+        return jsonify({'error': 'No backup', 'code': 'no_backup'}), 404
     if request.args.get('meta'):  # just whether there is one, without sending megabytes
         return jsonify({'updated_at': _iso(row['updated_at'])})
     return jsonify({'backup': row['backup'], 'updated_at': _iso(row['updated_at'])})

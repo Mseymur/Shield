@@ -1,19 +1,7 @@
 """Repro tests from the internal architecture review, adopted as regressions.
 Each asserts the SECURE behaviour."""
 import Chat
-from test_security import TERMS, AUTH, SALT, code_for, register, seed_legacy_chat, user_id
-
-
-def test_m1_removed_member_loses_access_after_group_toggle():
-    alice, _ = register('alice')
-    bob, _ = register('bob')
-    chat = seed_legacy_chat(alice, [bob])  # legacy direct chat: bob is in user2_id
-    assert alice.post(f"/api/chats/{chat['id']}/settings", json={'is_group': True}).status_code == 200
-
-    r = alice.post(f"/api/chats/{chat['id']}/members/{user_id(bob)}/remove")
-    assert r.status_code == 200
-    assert bob.get(f"/api/chats/{chat['id']}").status_code == 404, 'bob still reads the chat after removal'
-    assert bob.post(f"/api/chats/{chat['id']}/messages", data={'message': 'still here'}).status_code == 404
+from test_security import TERMS, AUTH, SALT, code_for, register
 
 
 def test_m2_strangers_cannot_lock_out_a_known_username():

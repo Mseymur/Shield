@@ -1,7 +1,7 @@
 """History backup: the server keeps one sealed blob per person (sealed on their device with a recovery key it never
 sees), returns it only to them, and forgets it with the account."""
 import Chat
-from test_safety import sql
+from conftest import sql
 from test_security import register
 
 URL = '/api/account/backup'

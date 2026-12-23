@@ -2,11 +2,10 @@
 import re
 from datetime import datetime, timedelta
 
-import psycopg2
 import pytest
 
 import Chat
-from conftest import TEST_DB
+from conftest import sql
 from migrate import housekeeping
 from test_e2ee import device, e2ee_chat, request_and_approve, setup_pair, upload_key_packages
 from test_passkeys import add_passkey, time_passes
@@ -18,16 +17,6 @@ URL = '/api/safety'
 LOCKED = {'error': 'Shield is locked.'}
 UNLOCK_PATHS = {'/api/check-auth', '/logout', '/api/safety/unlock', '/api/client-policy',  # the update check carries no account data
                 '/api/auth/params'}  # public anyway; a device unlocking with its password derives auth from it
-
-
-def sql(statement, params=()):
-    conn = psycopg2.connect(TEST_DB)
-    cur = conn.cursor()
-    cur.execute(statement, params)
-    rows = cur.fetchall() if cur.description else None
-    conn.commit()
-    conn.close()
-    return rows
 
 
 def block(client, other_id):

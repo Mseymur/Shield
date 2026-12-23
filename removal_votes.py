@@ -64,7 +64,7 @@ def _parse_vote(body):
 def _signature_error(cur, body, user_id):
     """An error response unless body carries the caller's own device and a signature-shaped sig."""
     if not _is_int(body.get('device_id')) or not _own_device(cur, body['device_id'], user_id):
-        return _error('Device not found', 404)
+        return _error('Device not found', 404, code='unknown_device')
     sig = _b64(body.get('sig'), SIGNATURE_BYTES)
     if sig is None or len(sig) != SIGNATURE_BYTES:
         return _error('sig must be a base64 Ed25519 signature', 400)
@@ -114,7 +114,7 @@ def start_vote(user_id, chat_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id, lock='FOR UPDATE OF c')
         if not chat:
-            return _error('Chat not found', 404)
+            return _error('Chat not found', 404, code='no_chat')
         if chat['kind'] != 'group':
             return _error('Only groups vote on removals; in a community the owner decides', 400)
         vote, error = _parse_vote(body)
@@ -150,7 +150,7 @@ def list_votes(user_id, chat_id):
     with db() as cur:
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
-            return _error('Chat not found', 404)
+            return _error('Chat not found', 404, code='no_chat')
         _prune(cur, chat)
         cur.execute('''SELECT * FROM removal_votes WHERE chat_id = %s AND target_user_id <> %s
                        ORDER BY created_at, id''', (chat_id, user_id))

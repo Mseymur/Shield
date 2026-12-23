@@ -3,7 +3,7 @@ ciphertext; these tests check it forgets the right rows (and never a commit, whi
 import psycopg2
 
 import Chat
-from conftest import TEST_DB
+from conftest import TEST_DB, sql
 from migrate import housekeeping
 from test_e2ee import app_blob, commit_blob, request_and_approve, setup_pair
 from test_security import AUTH, code_for, register
@@ -28,13 +28,6 @@ def server_rows(chat_id):
     rows = cur.fetchall()
     conn.close()
     return rows
-
-
-def sql(statement, params=()):
-    conn = psycopg2.connect(TEST_DB)
-    conn.cursor().execute(statement, params)
-    conn.commit()
-    conn.close()
 
 
 def joined_pair():

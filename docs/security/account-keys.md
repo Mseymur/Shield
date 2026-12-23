@@ -4,7 +4,7 @@ Status: approved by the owner 2026-10-27, being built in phases. Fixes re-audit 
 
 ## Problem
 
-Shield's server is the certificate authority for devices (`e2ee.py device_certificate`). A malicious or hacked server
+Shield's server is the certificate authority for devices (`device_certificates.py`). A malicious or hacked server
 can mint a device for any account, and members' devices accept it. Since 2ed0fed this is *detected* (the replaced
 device says so, a line stays, the send gate asks), not *prevented*.
 
@@ -90,8 +90,7 @@ changes and friends see no change.
   held back (`account-pins-pending`) until the person on this device accepts the change ("send anyway") or verifies
   them. Anyone can make an account key and sign a device with it, so otherwise the server could make its own device
   someone's pin and lock the real person out (re-audit P1). Pins never come from a server answer on its own.
-- **Where pins live.** Next to the server-key pin, outside what `store.clear()` wipes, so a server can't erase them by
-  answering 404. They travel in the history backup; a restored pin that disagrees with a current one raises an alarm
+- **Where pins live.** Next to the server-key pin. Nothing a server answers erases them. They travel in the history backup; a restored pin that disagrees with a current one raises an alarm
   and is never merged silently.
 - **Unsigned devices.** None, anywhere: `verifyCredential` refuses any device without a valid account signature,
   so an unsigned device can't be added, can't join by itself, and a tree holding one can't be joined. Every account
@@ -113,8 +112,10 @@ changes and friends see no change.
   The new key is accepted only after the safety number is compared again.
 - **No account key on a version-2 account** is an error on the device (never answered by making a new key), except
   right after sign-up or upgrade.
-- **Revocation.** A device signature never expires on its own. The account key also signs a revocation list (device
-  ids), which members store and enforce, so the server can't quietly bring back a revoked device.
+- **Revocation.** A device signature never expires on its own, and there is no signed list of revoked devices. The
+  server stops serving a revoked device and names it to the chat owner's device, which removes its keys from the group.
+  So revocation relies on the server: a malicious one could hide it, or offer the revoked device again. A device that
+  comes back does show in the chat, as "<name> signed in on a new device".
 - **Limits of trust on first use.** A brand-new device with no backup takes its first pins from what the server
   shows it. Comparing safety numbers is what closes that.
 

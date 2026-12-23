@@ -17,9 +17,9 @@ import { encryptName, newNameKey, decryptName, splitJoinCode } from '../e2ee/cha
 import { cleanChatName, displayChatName } from '../e2ee/nameRules';
 import { nameText, useChatNames } from '../useChatNames';
 import { useChatPreviews } from '../useChatPreviews';
+import usePulse from '../pulse';
 import { useBlockedIds } from './chatRoomData';
 
-const LIST_POLL_MS = 10000;
 // Fixed when the chat is created: members' devices enforce a community's rule from its encryption group itself
 const CHAT_KINDS = [
   { value: 'group', label: 'Group', hint: 'Someone new joins only after every member approves.' },
@@ -92,6 +92,7 @@ const Chat = ({ activeChatId = null }) => {
       setLoadFailed(true);
     }
     setIsLoading(false);
+    return result.ok;
   }, [client]);
 
   const loadPendingJoins = useCallback(async () => {
@@ -103,18 +104,13 @@ const Chat = ({ activeChatId = null }) => {
     }
   }, [client]);
 
-  useEffect(() => { loadChats(); }, [loadChats]);
-  useEffect(() => { loadPendingJoins(); }, [loadPendingJoins]);
-
   // New messages move previews and badges; a pending row only turns into a chat when a member approves
   const hasPending = pendingJoins.length > 0;
-  useEffect(() => {
-    const interval = setInterval(() => {
-      loadChats();
-      if (hasPending) loadPendingJoins();
-    }, LIST_POLL_MS);
-    return () => clearInterval(interval);
+  const loadList = useCallback(async (moved) => {
+    const [isLoaded] = await Promise.all([loadChats(), (!moved || hasPending) && loadPendingJoins()]);
+    return isLoaded;
   }, [hasPending, loadChats, loadPendingJoins]);
+  usePulse(['list'], loadList, { deviceId: client?.deviceId?.() });
 
   const retryLoad = () => {
     setIsLoading(true);
@@ -152,8 +148,7 @@ const Chat = ({ activeChatId = null }) => {
     const nameKey = newNameKey();
     const result = await apiFetch('/api/chats/create', {
       method: 'POST',
-      // A community is for many people from the start; a group starts as two and its owner can open it up
-      form: { name_ct: await encryptName(nameKey, name), is_group: chatKind === 'community' ? '1' : '0', kind: chatKind },
+      form: { name_ct: await encryptName(nameKey, name), kind: chatKind },
     });
     if (!result.ok) {
       setCreateError(result.status === 0 ? NETWORK_ERROR
@@ -184,6 +179,7 @@ const Chat = ({ activeChatId = null }) => {
     setIsCreating(false);
     setNewChatName('');
     setShowCreateModal(false);
+    setChats((prev) => (prev.some((c) => c.id === chat.id) ? prev : [chat, ...prev]));
     showSuccess('Chat created');
     navigate(`/chat/${chat.id}`);
   };

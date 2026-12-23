@@ -1,31 +1,11 @@
 // The chat room's data: the chat, its messages (end-to-end encrypted or older), join requests and what this device
-// remembers about the people in it. Each hook polls on its own and never lets an older response land last.
+// remembers about the people in it. pulse.js says when each part has something new to load.
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { apiFetch } from '../api';
+import { NO_CHAT } from '../e2ee/codes';
+import usePulse, { SOON_MS } from '../pulse';
 
-const MESSAGE_POLL_MS = 5000;
-const CHAT_POLL_MS = 10000;
-const JOIN_REQUEST_POLL_MS = 10000;
 const PAGE_LIMIT = 200;
-const NEVER_CANCELLED = () => false;
-
-// Runs task now, then intervalMs after each run finishes, until unmount. task must not throw.
-function usePoll(task, intervalMs, enabled) {
-  useEffect(() => {
-    if (!enabled) return undefined;
-    let cancelled = false;
-    let timer;
-    const run = async () => {
-      await task(() => cancelled);
-      if (!cancelled) timer = setTimeout(run, intervalMs);
-    };
-    run();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [task, intervalMs, enabled]);
-}
 
 // A poll and a refresh after sending can overlap; one at a time so an older response never lands last.
 function useSerial(task) {
@@ -40,24 +20,24 @@ function useSerial(task) {
 export function useChat(chatId) {
   const [chat, setChat] = useState(null);
   const [loadState, setLoadState] = useState('loading'); // loading | ready | failed | gone
-  const load = useSerial(useCallback(async (isCancelled = NEVER_CANCELLED) => {
+  const load = useSerial(useCallback(async () => {
     const result = await apiFetch(`/api/chats/${chatId}`);
-    if (isCancelled()) return;
     if (result.ok) {
       setChat(result.data.chat);
       setLoadState('ready');
-    } else if (result.status === 404 || result.status === 403) {
+    } else if (result.data?.code === NO_CHAT) {
       setLoadState('gone');
     } else if (result.status !== 401) { // 401 signs the user out globally
       setLoadState((state) => (state === 'loading' ? 'failed' : state));
     }
+    return result.ok;
   }, [chatId]));
-  usePoll(load, CHAT_POLL_MS, true);
+  usePulse(['room'], load, { chatId });
   const retry = () => {
     setLoadState('loading');
     load();
   };
-  return { chat, setChat, loadState, reload: load, retry };
+  return { chat, loadState, reload: load, retry };
 }
 
 // Older chats: a change feed. Rows are new messages or deletions; the cursor is a change version.
@@ -70,23 +50,22 @@ const applyChanges = (messages, rows) => {
 export function useLegacyMessages(chatId, enabled) {
   const [messages, setMessages] = useState([]);
   const cursorRef = useRef(0);
-  const poll = useSerial(useCallback(async (isCancelled = NEVER_CANCELLED) => {
+  const poll = useSerial(useCallback(async () => {
     for (;;) {
       const cursor = cursorRef.current;
       const result = await apiFetch(`/api/chats/${chatId}/messages?after=${cursor}&limit=${PAGE_LIMIT}`);
-      if (isCancelled()) return;
       if (!result.ok) {
         console.error('Error loading messages:', result.error);
-        return;
+        return false;
       }
       const rows = result.data?.messages || [];
       cursorRef.current = result.data?.cursor ?? cursor;
       setMessages((prev) => applyChanges(prev, rows));
       // A full page means more are waiting. Stop if the cursor didn't move so this can never spin.
-      if (rows.length < PAGE_LIMIT || cursorRef.current === cursor) return;
+      if (rows.length < PAGE_LIMIT || cursorRef.current === cursor) return true;
     }
   }, [chatId]));
-  usePoll(poll, MESSAGE_POLL_MS, enabled);
+  usePulse(['room'], poll, { chatId, enabled }); // read-only, so nothing new comes in
   return { messages, refresh: poll };
 }
 
@@ -102,21 +81,36 @@ export const fromE2EE = (m) => ({
   file: m.file && { name: m.file.name, bytes: m.file.bytes },
 });
 
+const LONGEST_TIMEOUT_MS = 2 ** 31 - 1;
+
 export function useE2EEMessages(chatId, client, enabled) {
   const [state, setState] = useState({ status: 'loading', messages: [], timer: 0 });
-  const sync = useSerial(useCallback(async (isCancelled = NEVER_CANCELLED) => {
+  // moved: what pulse.js saw change. New messages alone need no look at the group's people, keys and requests
+  const sync = useSerial(useCallback(async (moved) => {
     try {
-      const { status, messages, replaced } = await client.sync(chatId);
+      const { status, messages, replaced } = await client.sync(chatId, { messagesOnly: moved?.join() === 'messages' });
       const timer = await client.timer(chatId);
       // sync returns the whole local history: replace, don't append
-      if (!isCancelled()) setState({ status, messages: messages.map(fromE2EE), timer, replaced });
+      setState({ status, messages: messages.map(fromE2EE), timer, replaced });
+      // Waiting to be let in tries again by itself; after a change, whatever this device had to put off gets its turn
+      return status !== 'joined' || moved?.includes('room') ? SOON_MS : undefined;
     } catch (error) {
       console.error('Error syncing chat:', error);
-      if (!isCancelled()) setState((prev) => (prev.status === 'loading' ? { ...prev, status: 'error' } : prev));
+      setState((prev) => (prev.status === 'loading' ? { ...prev, status: 'error' } : prev));
+      return false;
     }
   }, [chatId, client]));
-  usePoll(sync, MESSAGE_POLL_MS, enabled && !!client);
-  return { ...state, refresh: sync };
+  usePulse(['room', 'messages'], sync, { chatId, deviceId: client?.deviceId?.(), enabled: enabled && !!client });
+  // Disappearing messages leave the screen on time, with or without news from the server
+  const nextExpiry = Math.min(...state.messages.map((m) => m.expiresAt || Infinity));
+  useEffect(() => {
+    if (nextExpiry === Infinity) return undefined;
+    const drop = () => setState((prev) => ({ ...prev, messages: prev.messages.filter((m) => !m.expiresAt || m.expiresAt > Date.now()) }));
+    const timer = setTimeout(drop, Math.min(Math.max(nextExpiry - Date.now(), 0) + 1, LONGEST_TIMEOUT_MS));
+    return () => clearTimeout(timer);
+  }, [nextExpiry]);
+  const refresh = useCallback(() => sync(['messages']), [sync]);
+  return { ...state, refresh };
 }
 
 // null until this browser's own keys have been checked; then true if it holds keys for the chat
@@ -197,16 +191,33 @@ export function useRoomName(client, chatId, chat) {
 
 export function useJoinRequests(chatId, client, enabled) {
   const [requests, setRequests] = useState([]);
-  const load = useCallback(async (isCancelled = NEVER_CANCELLED) => {
+  const load = useCallback(async () => {
     try {
-      const list = await client.joinRequests(chatId);
-      if (!isCancelled()) setRequests(list);
+      setRequests(await client.joinRequests(chatId));
+      return true;
     } catch (error) {
       console.error('Error loading join requests:', error);
+      return false;
     }
   }, [chatId, client]);
-  usePoll(load, JOIN_REQUEST_POLL_MS, enabled && !!client);
+  usePulse(['room'], load, { chatId, enabled: enabled && !!client });
   // Members' new devices (they signed in elsewhere) are added by devices in the background; people only see
   // requests from someone new
   return { requests: enabled ? requests.filter((r) => !r.is_member) : [], reload: load };
+}
+
+// Votes to remove someone. One that ended (it expired, or the group changed) drops out
+export function useRemovalVotes(chatId, client, enabled) {
+  const [votes, setVotes] = useState([]);
+  const load = useCallback(async () => {
+    try {
+      setVotes(((await client.removalVotes(chatId)) || []).filter((vote) => vote.current !== false));
+      return true;
+    } catch (error) {
+      console.error('Couldn’t load votes:', error);
+      return false;
+    }
+  }, [chatId, client]);
+  usePulse(['room'], load, { chatId, enabled });
+  return { votes, reload: load };
 }

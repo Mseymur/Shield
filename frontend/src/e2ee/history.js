@@ -1,12 +1,12 @@
 // Per-chat history settings (keep on this device, clear) and the history backup (backup.js), on top of the store.
 // The recovery key is kept in the store, sealed like everything else there (local-store.md); the backup key is derived
 // from it when needed.
+import { NO_BACKUP } from './codes.js';
 import { backupKeyFrom, backupPayload, newRecoveryKey, normalizeRecoveryKey, openBackup, sealBackup } from './backup.js';
 
 const BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const MAX_SEALED_CHARS = 3_900_000; // the server takes 4 MB
 const TRIM_SHARE = 0.25; // when too big, drop the oldest quarter and try again
-const NOT_FOUND = 404;
 const BACKUP_KEY = 'backup-key';
 const BACKUP_AT = 'backup-at';
 const BACKUP_REKEY = 'backup-rekey'; // set when sealing dropped an old-style key (store.js resealStore)
@@ -15,7 +15,7 @@ const pendingKey = (chatId) => `restore-pending:${Number(chatId)}`;
 const WRONG_KEY = 'That recovery key doesn’t open your backup';
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
-const notFound = (error) => error.status === NOT_FOUND;
+const hasNoBackup = (error) => error.data?.code === NO_BACKUP;
 
 // pins / restorePins: the account-key pins (client.js), carried in the backup
 export function createHistory({ api, store, withChat, me, timer, pins, restorePins }) {
@@ -39,7 +39,7 @@ export function createHistory({ api, store, withChat, me, timer, pins, restorePi
     const chats = [];
     for (const chatId of await store.listGroupIds()) {
       const group = await store.getGroup(chatId);
-      if (group && !group.removed) {
+      if (group) { // one this device waits to rejoin too: its messages are still here
         chats.push({ chatId, ownerId: group.ownerId, keepOnDevice: await keepOnDevice(chatId), messages: await store.getMessages(chatId) });
       }
     }
@@ -101,7 +101,7 @@ export function createHistory({ api, store, withChat, me, timer, pins, restorePi
     try {
       updatedAt = (await api.backupInfo()).updated_at;
     } catch (error) {
-      if (!notFound(error)) throw error;
+      if (!hasNoBackup(error)) throw error;
     }
     const enabled = !!(await store.get(BACKUP_KEY));
     return { enabled, updatedAt, canRestore: !!updatedAt && !enabled, needsNewKey: !enabled && !!(await store.get(BACKUP_REKEY)) };
@@ -124,7 +124,7 @@ export function createHistory({ api, store, withChat, me, timer, pins, restorePi
     try {
       blob = (await api.getBackup()).backup;
     } catch (error) {
-      throw notFound(error) ? fail('NO_BACKUP', 'There’s no backup to restore') : error;
+      throw hasNoBackup(error) ? fail('NO_BACKUP', 'There’s no backup to restore') : error;
     }
     const key = await backupKeyFrom(typed);
     const payload = await openBackup(key, me(), blob);

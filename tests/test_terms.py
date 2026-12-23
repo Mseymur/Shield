@@ -1,21 +1,10 @@
 """Terms acceptance (terms.py): people agree at sign-up, and again whenever TERMS_VERSION changes. Until they do,
 the API answers 428, except what's needed to read the Terms, accept them, sign out or delete the account."""
-import psycopg2
 
 import Chat
 import terms
-from conftest import TEST_DB
+from conftest import sql
 from test_security import AUTH, SALT, code_for, register
-
-
-def sql(query, args=()):
-    conn = psycopg2.connect(TEST_DB)
-    cur = conn.cursor()
-    cur.execute(query, args)
-    rows = cur.fetchall() if cur.description else None
-    conn.commit()
-    conn.close()
-    return rows
 
 
 def signup(fields):

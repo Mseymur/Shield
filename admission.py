@@ -35,23 +35,14 @@ def _approvals(cur, chat, request_id):
 def status(cur, chat, req):
     """{required, approved_by, ready} for a join request row with user_id and is_member."""
     if req['is_member'] or chat['kind'] == COMMUNITY:
-        return {'required': [] if req['is_member'] else [chat['owner_id']], 'approved_by': [], 'ready': True, 'needs_group': False}
+        return {'required': [] if req['is_member'] else [chat['owner_id']], 'approved_by': [], 'ready': True}
     voters = _voters(cur, chat, req['user_id'])
     approved = sorted(_approvals(cur, chat, req['id']) & set(voters))
     cur.execute('''SELECT user_id, device_id, signature, epoch FROM join_request_approvals
                    WHERE request_id = %s AND signature IS NOT NULL AND epoch >= %s ORDER BY user_id''',
                 (req['id'], _fresh(chat)))
     signed = [dict(row) for row in cur.fetchall()]  # the adder puts these in its commit; devices verify them
-    # A chat still set to two people can't take a third: not ready (so no device keeps trying an add the commit check
-    # refuses) until its owner allows more people
-    needs_group = not chat['is_group'] and _people(cur, chat) >= 2
-    return {'required': voters, 'approved_by': approved, 'ready': approved == voters and not needs_group,
-            'approvals': signed, 'needs_group': needs_group}
-
-
-def _people(cur, chat):
-    cur.execute('SELECT COUNT(*) AS n FROM chat_members WHERE chat_id = %s AND user_id <> %s', (chat['chat_id'], chat['owner_id']))
-    return 1 + cur.fetchone()['n']
+    return {'required': voters, 'approved_by': approved, 'ready': approved == voters, 'approvals': signed}
 
 
 def admit_error(cur, chat, req, actor_id):

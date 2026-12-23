@@ -22,7 +22,8 @@ relays ciphertext it cannot decrypt.
 - **Members' clients enforce the rules the server can't check**: only the owner may remove others, and
   every message has an authenticated sender.
 - **Removed, departed, deleted or revoked members are locked out** of everything sent afterwards. The owner's
-  device reconciles the encryption group against the roster on every sync.
+  device reconciles the encryption group against the roster while the chat is open, and at most every five minutes
+  when something new arrives in one that isn't.
 - **Keys refresh weekly** on every device (an empty MLS commit), so a stolen key stops being useful
   (post-compromise security).
 - **Verification**: each member shows a safety number. Mark it verified after comparing in person; Shield pins
@@ -118,15 +119,17 @@ passkeys.py       WebAuthn passkeys: add/remove (needs a fresh TOTP code), phish
 safety.py         blocking, app-lock settings and unlock, erase-if-away setting
 chats.py          chats, invites, membership; messages of legacy (server-encrypted) chats
 e2ee.py           MLS delivery + authentication service (keys never reach the server)
+pulse.py          the one small question an open Shield keeps asking: is there anything new?
 security.py       rate limits, sessions, CSRF, headers, chat-access check
 db.py             db(): the only way to get a connection (commit/rollback/close)
 keys.py           MASTER_KEY handling
 migrate.py        numbered SQL migrations (migrations/*.sql), run once each
-frontend/src/e2ee MLS client: crypto (mls.js), sync engine (client.js), IndexedDB store, API client
+frontend/src/e2ee MLS client: crypto (mls.js), sync engine (client.js), whom to trust (trust.js), IndexedDB store, API client
 ```
 
-Realtime uses polling. E2EE chats sync only new ciphertext, and legacy chats poll a change cursor. Socket.IO
-was removed because it never worked on the serverless deployment.
+Realtime uses polling: one small request (`/api/pulse`) every 5 to 20 seconds says what changed, and only that is
+loaded. Nothing is asked while the page is hidden, except once in a while for notifications. Socket.IO was removed
+because it never worked on the serverless deployment.
 
 ## Getting started
 
@@ -203,8 +206,9 @@ cannot set there but can elsewhere.
 - **Blocking**: someone you blocked can still write in your direct chat. The server stores those messages for them
   alone and never delivers them, not even after you unblock them. Your friendship ends for both, as when you remove a
   friend, so they can tell that much. Timers and "delete for everyone" sent while blocked never arrive either.
-- **A server that forgets a device** (or claims to) makes that browser start over, which erases its saved chats: their
-  keys belong to a chat state the server no longer has. The backup is the protection against that.
+- **A server that forgets a device** (or claims to) makes that browser enrol again. Its messages stay, and it rejoins its
+  chats by itself. A server that says a chat is gone still makes devices erase that chat: that is how a deleted chat
+  disappears. Before putting back a database backup, read `VERCEL_DEPLOYMENT.md`, section 5.
 - **Lost responses**: if the network drops the server's reply to a sent message, the message is delivered to
   everyone else but may be missing from the sender's own local history (the sender can't decrypt its own
   ciphertext). Group changes are protected against this case.

@@ -4,10 +4,9 @@ server checks completeness; members' devices verify the signatures themselves.""
 import secrets
 import time
 
-import psycopg2
 
 import removal_votes
-from conftest import TEST_DB
+from conftest import sql
 from test_e2ee import (FAKE_SIGNATURE, commit_blob, device, e2ee_chat, register, request_and_approve, reset_rate_limits,
                        upload_key_packages)
 
@@ -17,14 +16,6 @@ DAY_MS = 24 * 3600 * 1000
 
 def when(days):
     return int(time.time() * 1000) + int(days * DAY_MS)
-
-
-def sql(query, args=()):
-    conn = psycopg2.connect(TEST_DB)
-    cur = conn.cursor()
-    cur.execute(query, args)
-    conn.commit()
-    conn.close()
 
 
 def group_of_four():

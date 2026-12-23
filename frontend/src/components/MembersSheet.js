@@ -283,7 +283,7 @@ const MembersSheet = ({
       ) : (
         <p className="sheet-body">No members found.</p>
       )}
-      {isOwner && chat.is_group && onInvite && (
+      {isOwner && onInvite && (
         <ul className="settings-list chat-info-list">
           <li>
             <button type="button" className="settings-list-row" onClick={onInvite}>
