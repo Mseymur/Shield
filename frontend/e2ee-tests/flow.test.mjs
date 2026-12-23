@@ -12,12 +12,12 @@ import { decryptName, encryptName, joinCodeWithKey, newNameKey, splitJoinCode } 
 import { createE2EEClient } from '../src/e2ee/client.js';
 import { TERMS_VERSION } from '../src/pages/legal/version.js';
 import { createMemoryStore } from '../src/e2ee/store.js';
-import { logIn, secretOf, signUp } from './live.mjs';
+import { freePort, logIn, secretOf, signUp } from './live.mjs';
 
 const DB = process.env.TEST_DATABASE_URL;
 const NAME_CT = 'c3RhbmRzIGluIGZvciBhbiBlbmNyeXB0ZWQgbmFtZQ' + 'A'.repeat(20); // the server never reads names
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const PORT = 5100 + randomInt(800);
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const RUN = randomBytes(3).toString('hex'); // unique usernames so reruns don't need a DB reset
 let server;

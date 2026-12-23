@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
+import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,7 +16,15 @@ import { createMemoryStore, createSealedStore } from '../src/e2ee/store.js';
 
 export const DB = process.env.TEST_DATABASE_URL;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const PORT = 5100 + randomInt(800);
+
+/** A port nothing uses, picked by the system: a random pick once landed on Postgres's own. */
+export const freePort = () => new Promise((done, fail) => {
+  const probe = createServer().once('error', fail).listen(0, '127.0.0.1', () => {
+    const { port } = probe.address();
+    probe.close(() => done(port));
+  });
+});
+const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 export const RUN = randomBytes(3).toString('hex'); // unique usernames so reruns don't need a DB reset
 
@@ -92,7 +101,7 @@ export async function logIn(b, account, offset = 1) {
 
 const SERVER_START_MS = 60_000; // a busy CI machine starting several servers at once needs more than 10 seconds
 
-/** Starts Flask on a random port; returns a function that stops it. */
+/** Starts Flask on a free port; returns a function that stops it. */
 export async function startServer() {
   const fernetKey = `${randomBytes(32).toString('base64url')}=`;
   const server = spawn(process.env.SHIELD_PYTHON || 'python3',
