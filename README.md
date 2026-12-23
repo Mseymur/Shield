@@ -156,6 +156,7 @@ export DATABASE_URL=postgresql://localhost/shield SECRET_KEY=$(openssl rand -hex
 | `ALLOWED_ORIGINS` | Optional, comma-separated. Extra origins allowed to make state-changing requests, such as a native app shell. |
 | `GEOIP_DB` | Optional path to a GeoLite2 database, used to show login locations. |
 | `CRON_SECRET` | Long random string (`openssl rand -hex 32`). Vercel Cron sends it to `/api/internal/housekeeping` daily, which erases expired disappearing messages and other timed data. Without it that endpoint answers 503 and cleanup only happens on cold starts. |
+| `KEEP_DEVICE_CHATS` | Only when putting back a database backup: set to `1` first, so devices don't erase chats the restored server no longer knows. See `VERCEL_DEPLOYMENT.md`, section 5. |
 | `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN` | Optional. Turn on passkey sign-in: the site's host name (`shield.example`) and origin (`https://shield.example`). Taken only from the environment, never from the request, so a phishing host can't claim them. Changing the host name invalidates existing passkeys. Locally: `localhost` and `http://localhost:3000`. |
 
 ### Database migrations
@@ -219,8 +220,8 @@ cannot set there but can elsewhere.
 
 Shield is free to self-host. A few files describe the official instance and should be changed for yours:
 
-- `docs/legal/terms.md` and `docs/legal/privacy.md`: your Terms and Privacy Policy (they name the official web
-  address and download location). Regenerate the in-app pages with `sh scripts/build-legal.sh` (needs pandoc),
+- `docs/legal/terms.md` and `docs/legal/privacy.md`: your Terms and Privacy Policy (they name the official
+  hosting region and download location). Regenerate the in-app pages with `sh scripts/build-legal.sh` (needs pandoc),
   and bump `TERMS_VERSION` in `terms.py` with `frontend/src/pages/legal/version.js` so users accept them again.
 - Desktop downloads: `RELEASES_URL` in `desktop/updates.js` (and its test), the download links in
   `frontend/src/pages/landing/markup.js`, and the `--repo` of the publish job in `.github/workflows/desktop.yml`.

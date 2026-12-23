@@ -27,7 +27,7 @@ Run what CI runs (`.github/workflows/ci.yml`):
 ```bash
 TEST_DATABASE_URL=postgresql://localhost/shield_test pytest tests/   # wipes that database: use a throwaway one
 TEST_DATABASE_URL=postgresql://localhost/shield_test SHIELD_PYTHON=$(which python) node --test frontend/e2ee-tests/*.test.mjs
-(cd frontend && npm run lint && npm run build)
+(cd frontend && npm run lint && npm test && npm run build)
 (cd desktop && npm ci && npm test)
 ```
 

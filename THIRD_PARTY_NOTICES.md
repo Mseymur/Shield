@@ -11,6 +11,6 @@ Shield modifies, embeds or redistributes them.
 | Atkinson Hyperlegible Next and Mono, Doto, Geist Mono (via [Fontsource](https://fontsource.org)) | SIL Open Font License 1.1 | Bundled web fonts. |
 | [Unicode confusables.txt](https://www.unicode.org/Public/security/latest/confusables.txt) | Unicode License v3 | Source data for the generated tables in `confusables.py` and the matching JS table. |
 
-Other runtime dependencies (React, React Router, @noble/curves, @noble/hashes, @simplewebauthn/browser, Flask,
-Werkzeug, cryptography, psycopg2, pyotp, qrcode, geoip2, webauthn, Electron) are under MIT, BSD,
+Other runtime dependencies (React, React Router, @noble/ciphers, @noble/curves, @noble/hashes, @hpke/core,
+@simplewebauthn/browser, Flask, Werkzeug, cryptography, psycopg2, pyotp, qrcode, geoip2, webauthn, Electron) are under MIT, BSD,
 Apache-2.0 or LGPL (psycopg2) terms, as stated in their own packages.

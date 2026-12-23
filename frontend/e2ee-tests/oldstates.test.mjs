@@ -1,5 +1,5 @@
 // Chats saved by Shield while it ran on ts-mls 1.6.4 must open in this version. ts-mls-1-states.json was written by
-// that code (commit 8563d5e) for two made-up people: the keys in it protect nothing.
+// that code for two made-up people: the keys in it protect nothing.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
