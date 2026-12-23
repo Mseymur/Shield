@@ -58,7 +58,7 @@ const SystemEvent = ({ message, onSafetyNumber }) => {
 // The first line of every chat says what the server can and can't see (wording approved by the security team)
 const NOTICES = {
   e2ee: ['End-to-end encrypted.', 'Only members’ devices can read these messages — not Shield’s server.',
-    'The server still sees who’s in the chat and when messages are sent.'],
+    'The server still sees who’s in the chat and who sends a message when, but never what it says.'],
   older: ['Not end-to-end encrypted.', 'This is an older chat. Shield’s server can read its messages, and it sees '
     + 'who’s in the chat and when each message was sent.'],
 };

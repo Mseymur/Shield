@@ -144,7 +144,7 @@ const StoredData = () => {
               <li key={c.id} className="list-row">
                 <span className="list-row-main">
                   <span className="list-row-title">{c.name ?? 'Encrypted name (only members’ devices can read it)'}</span>
-                  <span className="list-row-meta">{c.role === 'owner' ? 'Owner' : 'Member'}, {c.end_to_end_encrypted ? 'end-to-end encrypted' : 'server-encrypted'}. Created {when(c.created_at)}. The name is stored as plain text.</span>
+                  <span className="list-row-meta">{c.role === 'owner' ? 'Owner' : 'Member'}, {c.end_to_end_encrypted ? 'end-to-end encrypted' : 'server-encrypted'}. Created {when(c.created_at)}.{c.name != null && ' The server can read this name.'}</span>
                 </span>
               </li>
             ))}
@@ -204,7 +204,7 @@ const StoredData = () => {
         {history.length === 0 ? <Empty>No sign-ins recorded.</Empty> : (
           <div className="stored-table-wrap">
             <table className="stored-table">
-              <thead><tr><th scope="col">When</th><th scope="col">Result</th><th scope="col">IP address</th><th scope="col">Location</th><th scope="col">Browser</th></tr></thead>
+              <thead><tr><th scope="col">When</th><th scope="col">Result</th><th scope="col">Network</th><th scope="col">Location</th><th scope="col">Browser</th></tr></thead>
               <tbody>
                 {history.map((h, i) => (
                   <tr key={`${h.timestamp}-${i}`}>

@@ -16,11 +16,15 @@ const Landing = () => {
     return () => document.body.classList.remove('on-landing');
   }, []);
 
-  useEffect(() => startLanding(rootRef.current, { navigate, isAuthenticated }), [navigate, isAuthenticated]);
+  // The effects write into the markup, so cleaning up also puts the original back: starting again (sign-in state
+  // loads, or strict mode in development) then never runs on used markup, which doubled the live pill
+  useEffect(() => {
+    const root = rootRef.current;
+    const stop = startLanding(root, { navigate, isAuthenticated });
+    return () => { stop(); root.innerHTML = MARKUP; };
+  }, [navigate, isAuthenticated]);
 
-  // Keyed on sign-in state: when it loads, the effects start again on fresh markup instead of running twice on the
-  // same DOM (which doubled the live pill and the animated text)
-  return <div key={String(isAuthenticated)} className="landing" ref={rootRef} dangerouslySetInnerHTML={{ __html: MARKUP }} />;
+  return <div className="landing" ref={rootRef} dangerouslySetInnerHTML={{ __html: MARKUP }} />;
 };
 
 export default Landing;

@@ -112,6 +112,7 @@ export default function startLanding(root, options) {
   document.querySelectorAll('.bcard').forEach((li) => li.addEventListener('mouseenter', () => {
     const tile = li.querySelector('.tile');
     if (reduced || !tile.classList.contains('on') || tile.querySelector('.scramble')) return;
+    if (tile.getAnimations({ subtree: true }).some((a) => a.playState === 'running')) return; // don't snap back mid-play
     tile.classList.remove('on'); void tile.offsetWidth; tile.classList.add('on');
   }));
   // What you write: plain, then encrypted, and back, while the page is open
@@ -249,26 +250,40 @@ export default function startLanding(root, options) {
     }
   })();
 
-  // Decrypting headings: section titles resolve from random glyphs when they scroll in, and again on hover
+  // Decrypting headings: the headline and section titles resolve from random glyphs when they scroll in, and again on hover
   (function decryptHeadings() {
-    const GLYPHS = '01#%&*+=<>/\\[]{}ABCDEFabcdef';
-    const run = (el) => {
-      const final = el.dataset.text; let frame = 0;
-      const total = final.length;
-      const tick = () => {
-        frame += 1;
-        const done = Math.floor(frame * 1.4);
-        el.innerHTML = [...final].map((ch, i) => (i < done || ch === ' ' ? ch : `<span class="dc">${GLYPHS[(Math.random() * GLYPHS.length) | 0]}</span>`)).join('');
-        if (done < total) T.raf(tick); else el.textContent = final;
+    const GLYPHS = '01#%*+=ABCDEFabcdef';
+    const DURATION_MS = 900, GLYPH_MS = 70; // by the clock, so 120 Hz screens don't play it twice as fast
+    const running = new WeakSet();
+    // parts: the heading's lines, decoded as one text, so the second line starts where the first ends
+    const run = (heading, parts) => {
+      if (running.has(heading)) return; // let it finish: overlapping runs fight over the same letters
+      running.add(heading);
+      const total = parts.reduce((sum, part) => sum + part.dataset.text.length, 0), started = performance.now();
+      const draw = () => {
+        const done = Math.floor(((performance.now() - started) / DURATION_MS) * total);
+        if (done >= total) { parts.forEach((part) => { part.textContent = part.dataset.text; }); running.delete(heading); return; }
+        let i = 0;
+        parts.forEach((part) => {
+          // Each word stays in one piece, so a random glyph can't move the line breaks
+          part.innerHTML = part.dataset.text.split(/( )/).map((word) => {
+            const letters = [...word].map((ch) => (i++ < done || ch === ' ' ? ch : `<span class="dc">${GLYPHS[(Math.random() * GLYPHS.length) | 0]}</span>`)).join('');
+            return word === ' ' ? letters : `<span class="word">${letters}</span>`;
+          }).join('');
+        });
+        T.timeout(draw, GLYPH_MS);
       };
-      tick();
+      draw();
     };
-    document.querySelectorAll('.sec-head h2, .closing h2').forEach((h2) => {
-      h2.dataset.text = h2.textContent; h2.setAttribute('aria-label', h2.textContent); h2.classList.add('decrypt');
+    document.querySelectorAll('.hero h1, .sec-head h2, .closing h2').forEach((heading) => {
+      const lines = heading.querySelectorAll('.ln'), parts = lines.length ? [...lines] : [heading];
+      parts.forEach((part) => { part.dataset.text = part.textContent; });
+      heading.setAttribute('aria-label', parts.map((part) => part.dataset.text).join(' ')); heading.classList.add('decrypt');
       if (reduced) return;
-      const io = T.io((entries) => { if (entries[0].isIntersecting) { io.disconnect(); run(h2); } }, { threshold: 0.6 });
-      io.observe(h2);
-      if (finePointer) h2.addEventListener('mouseenter', () => run(h2));
+      const play = () => run(heading, parts);
+      const io = T.io((entries) => { if (entries[0].isIntersecting) { io.disconnect(); play(); } }, { threshold: 0.6 });
+      io.observe(heading);
+      if (finePointer) heading.addEventListener('mouseenter', play);
     });
   })();
 
@@ -370,15 +385,17 @@ export default function startLanding(root, options) {
     const CODE = flaps.dataset.code, GLYPHS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
     flaps.innerHTML = [...CODE].map((ch) => `<span class="flap${ch === '-' ? ' dash' : ''}">${ch}</span>`).join('');
     const cells = [...flaps.children];
+    let flipping = 0; // cells still turning; a hover meanwhile starts nothing
     const settle = () => {
-      if (reduced) return;
+      if (reduced || flipping) return;
       cells.forEach((cell, i) => {
         if (cell.classList.contains('dash')) return;
         let turns = 4 + i * 2;
+        flipping += 1;
         const flip = () => {
           cell.textContent = turns > 0 ? GLYPHS[(Math.random() * GLYPHS.length) | 0] : CODE[i];
           cell.classList.remove('flip'); void cell.offsetWidth; cell.classList.add('flip');
-          if (turns-- > 0) T.timeout(flip, 70);
+          if (turns-- > 0) T.timeout(flip, 70); else flipping -= 1;
         };
         flip();
       });

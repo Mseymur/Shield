@@ -23,6 +23,7 @@ LOGIN_HISTORY_DAYS = 30  # migrate.LOGIN_HISTORY_RETENTION
 NOT_INCLUDED = [
     'Rate-limit counters: keyed by network address, not by you, and kept one day.',
     'Records that someone else deleted their account: those are about other people.',
+    'If someone blocked you in a direct chat, when you last wrote there: showing it would give the block away.',
     'Messages: end-to-end encrypted ones are ciphertext the server can’t read (counted below); members of your '
     'chats are other people.',
 ]

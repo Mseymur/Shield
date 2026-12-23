@@ -11,7 +11,7 @@ import './Welcome.css';
 
 // Copy here is the landing page's and the Friends sheet's, so it makes no claim they don't.
 const ROOM_STEPS = [
-  ['Create a room', 'Name it. Its keys stay on members’ devices.'],
+  ['Create a room', 'Name it. The keys to its messages stay on members’ devices.'],
   ['Share its code', 'Send it any way you like. It only lets someone ask, and carries the key to the name.'],
   ['Approve who comes in', 'Groups need every member’s signed yes. Communities, the owner’s. The server can’t add new people.'],
   ['Compare safety numbers', 'Check in person, mark verified. If keys change, you’re warned.'],
@@ -26,7 +26,7 @@ const Intro = ({ username, seed, variant }) => (
       {' '}Every sign-in needs your code.
     </p>
     <p>New chats are end-to-end encrypted, so only members’ devices can read them.</p>
-    <p className="welcome-muted">The server still sees who’s in the chat and when messages are sent.</p>
+    <p className="welcome-muted">The server still sees who’s in the chat and who sends a message when, but never what it says.</p>
   </>
 );
 

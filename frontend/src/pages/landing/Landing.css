@@ -235,6 +235,7 @@ body.on-landing .content-container { padding: 0; }
 .landing .spot:hover::after { opacity: 1; }
 .landing .tilt { transition: transform 400ms cubic-bezier(.2,.8,.2,1); transform-style: preserve-3d; will-change: transform; }
 .landing .tilt.moving { transition-duration: 80ms; }
+.landing .decrypt .word { white-space: nowrap; }
 .landing .decrypt .dc { color: var(--muted); }
 .landing .tone-dark { --bg: #0A0A0A; --surface: #171717; --surface-2: #262626; --text: #FAFAFA; --muted: #A1A1A1; --line: rgba(255, 255, 255, 0.1);
   --field: #737373; --accent: #E5E5E5; --on-accent: #0A0A0A; --own: #E5E5E5; --on-own: #0A0A0A; --signal-text: #FF6B5E;

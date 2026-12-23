@@ -1,6 +1,6 @@
 # Shield Privacy Policy
 
-Last updated: 27 October 2026 (photos added)
+Last updated: 23 December 2026 (encryption on your device, photos, blocking)
 
 This policy describes what Shield's server actually stores and sees, as the code works today, for the Shield web app at the address this instance is served from and the desktop apps. Shield is run anonymously ("we"): no company, no office address.
 
@@ -30,10 +30,11 @@ Shield is for people **18 and older**. We don't knowingly keep accounts of anyon
 | Chats you're in, your role, join requests | Delivering messages to members | The chat is deleted, or you leave or delete your account |
 | Friends: who you're friends with, and a proof only your devices can check | Direct chats | You remove the friend, block them, or delete your account |
 | Friend code: only its SHA-256 hash. The code itself never reaches the server | Letting a friend add you | 24 hours, or when used or revoked |
-| People you blocked | Blocking. Nobody is told they were blocked | You unblock them or delete your account |
+| People you blocked | Blocking. The app doesn't tell them, though someone who contacts the server directly, without the app, could notice | You unblock them or delete your account |
+| When a blocked person last wrote in a direct chat, but never what they wrote | So their own chat list doesn't give the block away | The chat is deleted. Unblocking doesn't remove it |
 | Settings: auto-lock, "delete my account if I'm away", your pattern choice, last active day | Those features | You delete your account |
 | History backup, if you turn it on | Restoring your history on a new device | You delete it or your account |
-| Photos you send: encrypted on your device, so the server keeps only the encrypted file. It never has the key, and doesn't know the type, size in pixels or file name | Delivering them to the chat's devices | Every device in the chat has fetched it, and 7 days at most |
+| Photos you send: encrypted on your device, so the server keeps only the encrypted file. It never has the key, and doesn't know the type, size in pixels or file name | Delivering them to the chat's devices | Every device in the chat has saved it, and 7 days at most. If photo storage is full, the oldest photos of whoever stores the most are deleted sooner |
 
 ## Messages
 
@@ -56,7 +57,7 @@ Your full IP address reaches the server, as with any website. Shield doesn't kee
 
 Shield sets one cookie: a signed session cookie that keeps you signed in. It is strictly necessary. It is HttpOnly and secure, expires after 30 idle minutes, and holds your user id, username and a session id, plus, briefly, an id for a pending sign-up or passkey check.
 
-Your browser (or the desktop app) also stores, on your device only: your encryption keys and your decrypted message history, a few display settings, and the time of your last activity (for auto-lock). Shield doesn't add its own encryption to this storage. Anyone who can get into your device or browser profile may be able to read it.
+Your browser (or the desktop app) also stores, on your device only: your encryption keys and message history, a few display settings, and the time of your last activity (for auto-lock). Shield encrypts the keys and history with a key that only your password opens. Some details stay readable: chat and message numbers, the account numbers of people in your chats, which chats you pinned, setting names, display settings and the activity time. This protects copied files and a locked Shield. It doesn't protect you from someone using your device while Shield is open and unlocked, or from someone who knows your password.
 
 We use no analytics, advertising or tracking. The web app loads its scripts and fonts only from Shield's own server, and its security policy blocks connections to anywhere else.
 
@@ -78,7 +79,7 @@ The macOS and Windows apps use the same server, store the same data, and contact
 
 You can do these yourself in the app, without asking us:
 
-- **See what we store.** *What Shield stores about you* lists every stored record tied to your account. Secrets are shown in reduced form: the password hash as its algorithm, keys as short fingerprints.
+- **See what we store.** *What Shield stores about you* lists the records tied to your account, and says what it leaves out. Secrets are shown in reduced form: the password hash as its algorithm, keys as short fingerprints.
 - **Delete your account.** Needs your password and a 2FA code.
 - **Delete your account if you're away.** Choose 30, 90, 180 or 365 days. If you don't open Shield for that long, the daily clean-up erases your account.
 - **Delete your messages for everyone, remove your history backup, block people, revoke devices, and remove friends.**
