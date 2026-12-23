@@ -12,5 +12,5 @@ Shield modifies, embeds or redistributes them.
 | [Unicode confusables.txt](https://www.unicode.org/Public/security/latest/confusables.txt) | Unicode License v3 | Source data for the generated tables in `confusables.py` and the matching JS table. |
 
 Other runtime dependencies (React, React Router, @noble/curves, @noble/hashes, @simplewebauthn/browser, Flask,
-Werkzeug, cryptography, psycopg2, pyotp, qrcode, Pillow, geoip2, webauthn, Electron) are under MIT, BSD,
+Werkzeug, cryptography, psycopg2, pyotp, qrcode, geoip2, webauthn, Electron) are under MIT, BSD,
 Apache-2.0 or LGPL (psycopg2) terms, as stated in their own packages.

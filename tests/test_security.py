@@ -264,7 +264,7 @@ def test_logout_rejects_get():
 def test_qrcode_endpoint_is_gone_and_signup_returns_inline_qr():
     client = Chat.app.test_client()
     r = client.post('/signup', data={**TERMS, 'username': 'hank', 'auth': AUTH, 'salt': SALT})
-    assert r.get_json()['qr_code'].startswith('data:image/png;base64,')
+    assert r.get_json()['qr_code'].startswith('data:image/svg+xml;base64,')
     assert client.get('/qrcode?totp_uri=otpauth://x').status_code in (404, 405) or \
         client.get('/qrcode?totp_uri=otpauth://x').mimetype != 'image/png'
 

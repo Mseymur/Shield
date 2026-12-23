@@ -12,6 +12,7 @@ import geoip2.database
 import psycopg2
 import pyotp
 import qrcode
+from qrcode.image.svg import SvgPathFillImage
 from flask import Blueprint, g, jsonify, request, session
 
 from db import db, utc_now
@@ -68,8 +69,8 @@ if GEOIP_DB and os.path.exists(GEOIP_DB):
 
 def qr_data_uri(data):
     buffer = io.BytesIO()
-    qrcode.make(data).save(buffer)
-    return 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()
+    qrcode.make(data, image_factory=SvgPathFillImage).save(buffer)  # SVG: no image library needed
+    return 'data:image/svg+xml;base64,' + base64.b64encode(buffer.getvalue()).decode()
 
 
 def get_location_from_ip(ip_address):
