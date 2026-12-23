@@ -229,7 +229,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     lastSelfJoinTry.set(chatId, Date.now());
     await withChat(chatId, async () => {
       const existing = await store.getGroup(chatId);
-      if (existing && !existing.removed) return;
+      if (existing && !existing.removed && !existing.broken) return;
       let info;
       try {
         info = await api.groupInfo(chatId);
@@ -240,17 +240,49 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
       const keyPackage = await newKeyPackage(identity(), signatureKeys());
       // Throws for someone who isn't in the chat's group yet: they wait for the members' approval as before
       const joined = await joinExternal(fromB64(info.group_info), keyPackage, config, chatId, device.userId, await pins());
+      if (isOnHold(existing)) await assertSameGroup(chatId, heldBefore(existing), joined.state);
       const { id } = await api.postCommit(chatId, {
         epoch: info.epoch, commit: toB64(joined.commitBytes), external: true, device_id: device.id,
       });
       // Back in the group this device was replaced in: keep its own history (as joinAndSave does)
-      if (!(existing?.removed && existing.ownerId === joined.ownerId)) await store.resetChat(chatId);
-      await saveGroup(chatId, { lastId: id, skipIds: [], ownerId: joined.ownerId, createdAt: Date.now(), signInMark: signInMark() }, joined.state);
+      if (!((existing?.removed || existing?.broken) && existing.ownerId === joined.ownerId)) await store.resetChat(chatId);
+      await saveGroup(chatId, { ...keptFrom(existing), lastId: id, skipIds: [], ownerId: joined.ownerId, createdAt: Date.now(), signInMark: signInMark() },
+        joined.state, {}, comeBackLines(existing, joined.state, id));
       lastSelfJoinTry.delete(chatId);
       await learnPins(joined.state, heldBefore(existing));
       await publishGroupInfo(chatId, joined.state);
     });
   }
+
+  // A device whose copy stopped at a change it couldn't apply may only come back to the same group, further on. The
+  // server alone can make a device stop, and it or any member can offer it something to come back to, so what's on
+  // offer must not name another owner or kind, go back in time (a device replaced since would read again) or hold anyone
+  // new. Devices may differ: people switch between theirs. People missing are fine only if they're off the server's list too, and a line in the chat says so.
+  async function assertSameGroup(chatId, before, after) {
+    if (!before) throw new Error('Nothing to compare the group with');
+    if (toB64(before.groupContext.groupId) !== toB64(after.groupContext.groupId)) throw new Error('The group on offer is a different one');
+    if (epochOf(after) <= epochOf(before)) throw new Error('The group on offer is an older one');
+    const held = members(before);
+    const now = members(after);
+    const isIn = (list, userId) => list.some((m) => m.userId === userId);
+    if (now.some((m) => !isIn(held, m.userId))) throw new Error('The group on offer has someone new in it');
+    const missing = held.map((m) => m.userId).filter((userId) => !isIn(now, userId));
+    if (!missing.length) return;
+    const { member_ids: roster } = await api.departures(chatId);
+    if (!roster || missing.some((userId) => roster.includes(userId))) throw new Error('The group on offer is missing someone');
+  }
+
+  const isOnHold = (group) => !!group?.broken && !group.removed;
+
+  // What a device keeps when it comes back, and the line that says what changed meanwhile
+  const keptFrom = (group) => (isOnHold(group) ? { timer: group.timer, usedVotes: group.usedVotes } : {});
+  const backLine = ([event], id, at) => systemRecord(id, at, [event?.body, 'This chat was on hold and works again'].filter(Boolean).join(' · '),
+    event?.subjects ?? [], event?.events ?? []);
+  const comeBackLines = (group, after, id) => {
+    if (!isOnHold(group)) return [];
+    const at = new Date().toISOString();
+    return [backLine(membershipEvent(heldBefore(group), after, id, at, 'Someone'), id, at)];
+  };
 
   /** Owner of a new chat: create its MLS group locally. The server never sees a group key. */
   /** kind: 'group' (every member approves newcomers), 'community' (only the owner adds and removes people) or
@@ -270,14 +302,15 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     const { state, ownerId, kind } = await joinFromWelcome(fromB64(welcome.data), decodeKeyPackage(fromB64(secret.pub)),
       decodePrivateKeyPackage(secret.priv), config, welcome.chat_id, await pins());
     const existing = await store.getGroup(welcome.chat_id);
+    if (isOnHold(existing)) await assertSameGroup(welcome.chat_id, heldBefore(existing), state);
     await learnPins(state, heldBefore(existing));
     await confirmFriend(welcome.chat_id, state, ownerId, kind);
     const friendLine = friendGreeting(welcome, state, ownerId, kind);
     // Rejoining the same group (this device was replaced by a newer one, then the person came back): keep its own
     // history. Any other group under this chat id starts empty.
-    if (!(existing?.removed && existing.ownerId === ownerId)) await store.resetChat(welcome.chat_id);
-    await saveGroup(welcome.chat_id, { lastId: welcome.commit_id, skipIds: [], ownerId, createdAt: Date.now(), signInMark: signInMark() }, state,
-      {}, friendLine);
+    if (!((existing?.removed || existing?.broken) && existing.ownerId === ownerId)) await store.resetChat(welcome.chat_id);
+    await saveGroup(welcome.chat_id, { ...keptFrom(existing), lastId: welcome.commit_id, skipIds: [], ownerId, createdAt: Date.now(), signInMark: signInMark() },
+      state, {}, isOnHold(existing) ? comeBackLines(existing, state, welcome.commit_id) : friendLine);
   }
 
   // The friend's side of "You and <name> are friends now" (the owner's side comes from its own add commit). Only on
@@ -450,9 +483,12 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
   }
 
   // Must run inside withChat(chatId). Applies every new server message in order and persists after each page.
+  // A commit this device can't apply (junk from a member, or one that breaks the rules) stops it at the epoch before:
+  // it keeps that state and keeps looking, because the owner can take the commit back (repair). Only a later commit
+  // that passes every check here brings it back, never the server's word.
   async function syncLocked(chatId) {
     let group = await store.getGroup(chatId);
-    if (!group || group.removed || group.broken) return group;
+    if (!group || group.removed) return group;
     let state = deserializeState(group.state, config);
     let { lastId } = group;
     const skip = new Set(group.skipIds);
@@ -483,13 +519,11 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
             const adopted = deserializeState(pending.state, config);
             added.push(...membershipEvent(state, adopted, message.id, message.created_at, 'You'));
             state = adopted;
-            group = { ...group, pendingCommit: null };
+            group = { ...group, pendingCommit: null, broken: null };
             continue;
           }
           // A commit we can't apply leaves us outside the next epoch; an unreadable app message is just lost
-          if (message.kind === 'commit') {
-            return saveGroup(chatId, { ...group, lastId, skipIds: [...skip] }, state, { broken: String(error.message) }, added);
-          }
+          if (message.kind === 'commit') group = { ...group, broken: group.broken ?? String(error.message) };
           continue;
         }
         if (result.kind === 'commit' && !result.removedSelf) {
@@ -497,12 +531,14 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
           currentPins = await pins();
         }
         if (result.kind === 'commit') {
-          added.push(...membershipEvent(state, result.state, message.id, message.created_at,
-            result.committer?.username ?? 'Someone', result.committer?.userId, group.approvals, !!result.vote));
+          const lines = membershipEvent(state, result.state, message.id, message.created_at,
+            result.committer?.username ?? 'Someone', result.committer?.userId, group.approvals, !!result.vote);
+          added.push(...(group.broken ? [backLine(lines, message.id, message.created_at)] : lines));
           group = withoutSettledApprovals(group, result.state);
           if (result.vote) group = { ...group, usedVotes: [...(group.usedVotes ?? []), result.vote].slice(-MAX_USED_VOTES) };
         }
         state = result.state;
+        if (result.kind === 'commit' && group.broken) group = { ...group, broken: null };
         if (result.kind === 'commit' && group.pendingCommit) {
           group = { ...group, pendingCommit: null }; // someone else's commit took that epoch; ours never landed
         }
@@ -572,7 +608,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     await processWelcomes();
     let group = await withChat(chatId, () => syncLocked(chatId));
     // Never self-join a friend chat this device refused: a refused add still left this person's leaf in its tree
-    if ((!group || group.removed) && !group?.replaced && !(await store.get(unconfirmedKey(chatId)))) {
+    if ((!group || group.removed || group.broken) && !group?.replaced && !(await store.get(unconfirmedKey(chatId)))) {
       try {
         await selfJoin(chatId);
       } catch (error) {
@@ -724,6 +760,24 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     });
   }
 
+  // A file's ciphertext: this device's copy, or the server's, saved here before the server hears it may let its own
+  // go (a download that broke off can be tried again). Null once the server has none.
+  async function blobFor(chatId, blob) {
+    const saved = await store.get(mediaKey(chatId, blob));
+    if (saved) return saved;
+    let ciphertext;
+    try {
+      ciphertext = await api.fetchMedia(chatId, device.id, blob);
+    } catch (error) {
+      if (error.status === NOT_FOUND) return null;
+      throw error;
+    }
+    await store.put(mediaKey(chatId, blob), ciphertext);
+    // Not worth failing over: without it the server keeps the ciphertext for its 7 days
+    await api.mediaReceived(chatId, device.id, blob).catch((error) => console.warn('Photo not confirmed:', error.message));
+    return ciphertext;
+  }
+
   /** A file message's contents: { bytes, name }, or { gone: true } once the server let a part go before this device
    *  had it. Saved, never opened, by the app: see safeFileName in records.js. */
   async function fileFor(chatId, messageId) {
@@ -732,16 +786,8 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     const { file } = message;
     const parts = [];
     for (const blob of file.parts) {
-      let ciphertext = await store.get(mediaKey(chatId, blob));
-      if (!ciphertext) {
-        try {
-          ciphertext = await api.fetchMedia(chatId, device.id, blob);
-        } catch (error) {
-          if (error.status === NOT_FOUND) return { gone: true };
-          throw error;
-        }
-        await store.put(mediaKey(chatId, blob), ciphertext);
-      }
+      const ciphertext = await blobFor(chatId, blob);
+      if (!ciphertext) return { gone: true };
       parts.push(ciphertext);
     }
     return { bytes: await openFile(parts, file), name: file.name };
@@ -754,16 +800,8 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     const message = await store.getMessage(chatId, messageId);
     if (!message?.media || message.deleted) return null;
     const { media } = message;
-    let ciphertext = await store.get(mediaKey(chatId, media.blob));
-    if (!ciphertext) {
-      try {
-        ciphertext = await api.fetchMedia(chatId, device.id, media.blob);
-      } catch (error) {
-        if (error.status === NOT_FOUND) return { gone: true };
-        throw error;
-      }
-      await store.put(mediaKey(chatId, media.blob), ciphertext);
-    }
+    const ciphertext = await blobFor(chatId, media.blob);
+    if (!ciphertext) return { gone: true };
     return { bytes: await openMedia(ciphertext, media), mime: media.mime };
   }
 
@@ -818,6 +856,26 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
         }
       });
     }
+  }
+
+  /** The owner repairs a chat someone broke. If the others got past the change, this device only has to catch up. If
+   *  nobody could apply it, the server takes it back with everything after it (sent by nobody whose app follows the
+   *  rules), and this device's next commit brings everyone else's back. Returns who sent the change, or null; that is
+   *  the server's record only, nothing signed says so, so the owner decides what to do about it. */
+  async function repair(chatId) {
+    lastSelfJoinTry.delete(chatId);
+    await selfJoin(chatId).catch((error) => console.warn('Not caught up by itself; undoing the change:', error.message));
+    const sender = await withChat(chatId, async () => {
+      const group = await syncLocked(chatId);
+      if (!group?.broken || group.removed) return null;
+      if (group.ownerId !== device.userId) throw new Error('Only the chat’s owner can repair it');
+      const { sender_user_id: id } = await api.undoCommit(chatId, epochOf(deserializeState(group.state, config)));
+      // lastSelfUpdate: fresh keys are due now; that commit is what the others are waiting for, retried until it lands
+      await store.saveSync(chatId, { ...group, broken: null, pendingCommit: null, lastSelfUpdate: null });
+      return id;
+    });
+    await sync(chatId);
+    return sender;
   }
 
   // Commits race other members: on a stale epoch, sync and rebuild the commit from fresh state.
@@ -1143,13 +1201,11 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     await selfJoin(chatId);
   }
 
-  /** Leave: the server stops serving us now; the owner's device removes our keys on its next sync. */
+  /** Leave: the server stops serving us now; the owner's device removes our keys on its next sync. This device's copy
+   *  goes at once, so an invitation nobody here asked for can't quietly carry the old conversation on. */
   async function leave(chatId) {
     await api.leave(chatId);
-    await withChat(chatId, async () => {
-      const group = await store.getGroup(chatId);
-      if (group) await store.saveSync(chatId, { ...group, removed: true });
-    });
+    await withChat(chatId, () => store.resetChat(chatId));
   }
 
   /** True if this browser holds keys for the chat: it is E2EE whatever the server claims (no silent downgrade). */
@@ -1158,7 +1214,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
   /** Does the server hold something newer than this device fetched, in a chat it's in? The chat list syncs only those. */
   async function hasNew(chatId, lastMessageId) {
     const group = await store.getGroup(chatId);
-    return !!group && !group.removed && !group.broken && !!lastMessageId && group.lastId < lastMessageId;
+    return !!group && !group.removed && !!lastMessageId && group.lastId < lastMessageId;
   }
 
   // The newest message read on this device, per chat: everything after it from someone else is unread
@@ -1290,7 +1346,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
 
   return {
     init, needsPassword: () => locked, unlock, createGroup, sync, send, sendPhoto, mediaFor, sendFile, fileFor, sendPayload, deleteMessage, deleteForMe, clearForEveryone, setTimer, timer, purgeExpired,
-    purgeAllExpired, forgetChatsNotIn, nameKey, rememberNameKey, chatName, joinRequests, approveJoinRequests, declineJoinRequest, removeUser, leave, requestDeviceJoin, startRemovalVote, removalVotes, castRemovalVote,
+    purgeAllExpired, forgetChatsNotIn, nameKey, rememberNameKey, chatName, joinRequests, approveJoinRequests, declineJoinRequest, removeUser, repair, leave, requestDeviceJoin, startRemovalVote, removalVotes, castRemovalVote,
     pendingJoins, groupMembers, safetyNumber, directPeer, isKnownE2EE, hasNew, lastSeen, markSeen, listDevices, revokeDevice, revokeThisDevice, verifyContact,
     verificationStatus, keyChanges, acceptKeys, rejoin, addFriend, previewFriend: friends.preview, friendCode: friends.current,
     issueFriendCode: friends.issue, revokeFriendCode: friends.revoke,

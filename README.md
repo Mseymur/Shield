@@ -190,8 +190,15 @@ cannot set there but can elsewhere.
 - **The MLS library is unaudited**: `ts-mls` has a single maintainer and no third-party audit. An internal
   review, with the status of each finding, is in `docs/security/ts-mls-review.md`. Commission an independent
   audit before relying on this for high-risk users.
-- **A malicious member can disrupt a chat**: a crafted commit with a valid header can leave other members
-  unable to continue in that chat. Recovery: "Reset encryption on this browser", or recreate the chat.
+- **A malicious member can interrupt a chat**: the server can't read commits, so it can't refuse a junk one, and
+  every device then stops at the epoch before it. The chat's owner repairs it from the chat ("Repair chat"): the
+  server takes the commit back with anything sent after it, for five minutes only the owner can change the group (time
+  to remove whoever did it), and devices come back once the owner's next commit passes their usual checks, with a line
+  in the chat saying so. What each device already had stays. Until the owner opens the chat it stays on hold, and
+  repairing needs a device of theirs that was in it. An owner who does this can't be repaired around, only left. A
+  device that had gone further than the owner's may have to leave and be invited again.
+- **Blocking is hidden in the app, not from the API.** Someone you blocked sees their messages as sent. Calling the
+  API by hand, they could notice that the server doesn't list them.
 - **Lost responses**: if the network drops the server's reply to a sent message, the message is delivered to
   everyone else but may be missing from the sender's own local history (the sender can't decrypt its own
   ciphertext). Group changes are protected against this case.

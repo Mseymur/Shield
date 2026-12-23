@@ -34,6 +34,12 @@ MAX_KEY_PACKAGES_STORED = 200
 MAX_KEY_PACKAGE_BYTES = 16 * 1024
 MAX_APPLICATION_MESSAGE_BYTES = 64 * 1024
 MAX_FETCH = 500
+# Messages and commits stay until the chat is deleted, so what one account may add in a day is bounded: a commit can
+# be 2 MB and the whole database is about 0.5 GB. Per sender, never per chat: a full chat would lock its owner out
+MAX_STORED_BYTES_PER_DAY = 20 * 1024 * 1024
+DAY_SECONDS = 24 * 60 * 60
+STORED_TOO_MUCH = 'You’ve sent as much as Shield can store for one person in a day. Try again tomorrow.'
+OWNER_ONLY_MINUTES = 5  # after a repair, only the owner changes the group: time to remove whoever broke it
 APPROVAL_SIGNATURE_BYTES = 64  # Ed25519
 MIN_TTL_SECONDS = 30  # disappearing messages: the shortest and longest lifetimes a sender may ask for
 MAX_TTL_SECONDS = 365 * 24 * 60 * 60
@@ -151,6 +157,11 @@ def _b64(value, max_bytes):
     except (binascii.Error, ValueError):
         return None
     return raw if 0 < len(raw) <= max_bytes else None
+
+
+def _over_daily_storage(user_id, *stored):
+    size = sum(len(text) for text in stored if text)
+    return is_rate_limited(f'e2ee-stored-user:{user_id}', MAX_STORED_BYTES_PER_DAY, DAY_SECONDS, cost=size)
 
 
 def _member_chat(cur, chat_id, user_id, lock=''):
@@ -626,14 +637,22 @@ def post_commit(user_id, chat_id):
         external_device = fields.get('external_device')
         if external_device is not None and not _own_device(cur, external_device, user_id):
             return _error('Device not found', 404)
+        if user_id != chat['owner_id'] and _owner_is_repairing(cur, chat_id):
+            return _error('The chat’s owner is repairing it. Try again in a few minutes.', 409, epoch=chat['mls_epoch'])
+        if _over_daily_storage(user_id, fields['commit'], *[fields['welcome']] * len(fields['adds'])):
+            return _error(STORED_TOO_MUCH, 429)
 
         cur.execute('UPDATE chats SET mls_epoch = mls_epoch + 1 WHERE chat_id = %s', (chat_id,))
+        if user_id == chat['owner_id'] and external_device is None:
+            # Their device is in the next epoch. Joining from outside doesn't count: its answer may never have arrived
+            _owner_reached(cur, chat_id, chat['mls_epoch'] + 1)
         cur.execute('''INSERT INTO mls_messages (chat_id, epoch, kind, data, sender_user_id)
                        VALUES (%s, %s, 'commit', %s, %s) RETURNING id''',
                     (chat_id, chat['mls_epoch'], fields['commit'], user_id))
         commit_id = cur.fetchone()['id']
         if external_device is not None:  # it's in: nobody should add it a second time
             cur.execute('DELETE FROM join_requests WHERE chat_id = %s AND device_id = %s', (chat_id, external_device))
+        let_in = []
         for add in fields['adds']:
             req = requests[add['join_request_id']]
             cur.execute('''INSERT INTO welcomes (chat_id, device_id, key_package_id, commit_id, data)
@@ -646,6 +665,10 @@ def post_commit(user_id, chat_id):
                 cur.execute('''INSERT INTO chat_members (chat_id, user_id, joined_at)
                                VALUES (%s, %s, CURRENT_TIMESTAMP::text)
                                ON CONFLICT (chat_id, user_id) DO NOTHING''', (chat_id, req['user_id']))
+                if cur.rowcount:
+                    let_in.append(req['user_id'])
+        if let_in:
+            cur.execute('UPDATE mls_messages SET added_user_ids = %s WHERE id = %s', (let_in, commit_id))
         for removed in fields['removes']:
             cur.execute('DELETE FROM chat_members WHERE chat_id = %s AND user_id = %s', (chat_id, removed))
             cur.execute('''DELETE FROM join_requests r USING devices d
@@ -657,6 +680,66 @@ def post_commit(user_id, chat_id):
             # The owner removed someone: their copy of the invite code must stop working
             cur.execute('UPDATE chats SET join_token = %s WHERE chat_id = %s', (secrets.token_urlsafe(16), chat_id))
     return jsonify({'id': commit_id, 'epoch': chat['mls_epoch'] + 1})
+
+
+def _owner_reached(cur, chat_id, epoch):
+    """The owner's device was in this epoch, so whatever led there worked for them (undo_commit)."""
+    cur.execute('UPDATE chats SET owner_epoch = GREATEST(owner_epoch, %s) WHERE chat_id = %s', (epoch, chat_id))
+
+
+def _owner_is_repairing(cur, chat_id):
+    cur.execute('SELECT owner_commits_until > CURRENT_TIMESTAMP AS yes FROM chats WHERE chat_id = %s', (chat_id,))
+    return bool(cur.fetchone()['yes'])
+
+
+@bp.route('/chats/<int:chat_id>/undo', methods=['POST'])
+@require_login
+def undo_commit(user_id, chat_id):
+    """Repair a chat: its owner takes back the commit that ended `epoch`, and everything after it.
+
+    We can't read a commit, so a member can post one that is junk; every device then stops at the epoch before it while
+    the chat moves on without them. This only puts the epoch back. Devices don't take our word for anything: they come
+    back when the owner's next commit passes all their usual checks. Refused once the owner's device
+    got past it: this would then only be a way to remove others' messages unseen (an owner who hasn't written since
+    still can: we can't tell their device from a stopped one). Answers
+    who posted the commit (as this server recorded it), so the owner can decide about them. Asking twice is fine: a
+    lost answer must not strand the owner."""
+    epoch = json_body().get('epoch')
+    if type(epoch) is not int or not 0 <= epoch < 2 ** 63:
+        return _error('epoch is required', 400)
+    if is_rate_limited(f'e2ee-undo-user:{user_id}', 30, 3600):
+        return too_many_requests()
+    with db() as cur:
+        chat = _member_chat(cur, chat_id, user_id, lock='FOR UPDATE OF c')
+        if not chat:
+            return _error('Chat not found', 404)
+        if chat['owner_id'] != user_id:
+            return _error('Only the chat owner can repair it', 403)
+        cur.execute("""SELECT id, sender_user_id FROM mls_messages
+                       WHERE chat_id = %s AND epoch = %s AND kind = 'commit'""", (chat_id, epoch))
+        commit = cur.fetchone()
+        if not commit:
+            if chat['mls_epoch'] == epoch:
+                return jsonify({'epoch': epoch, 'sender_user_id': None})  # already undone
+            return _error('That change is not in this chat', 404)
+        cur.execute('SELECT owner_epoch FROM chats WHERE chat_id = %s', (chat_id,))
+        if cur.fetchone()['owner_epoch'] > epoch:
+            return _error('Your device got past that change, so it can’t be undone', 409)
+        cur.execute('DELETE FROM welcomes WHERE chat_id = %s AND commit_id >= %s', (chat_id, commit['id']))
+        cur.execute('DELETE FROM mls_messages WHERE chat_id = %s AND id >= %s RETURNING added_user_ids',
+                    (chat_id, commit['id']))
+        let_in = [added for row in cur.fetchall() for added in row['added_user_ids'] or []]
+        cur.execute('DELETE FROM chat_members WHERE chat_id = %s AND user_id = ANY(%s)', (chat_id, let_in))
+        # Approvals name the epoch they were given in: ones from an undone epoch would block a fresh one
+        cur.execute("""DELETE FROM join_request_approvals a USING join_requests r
+                       WHERE r.id = a.request_id AND r.chat_id = %s AND a.epoch > %s""", (chat_id, epoch))
+        # Whatever group info was published for an undone epoch must not be served when the chat reaches it again
+        cur.execute("""UPDATE chats SET mls_epoch = %s,
+                           owner_commits_until = CURRENT_TIMESTAMP + make_interval(mins => %s),
+                           group_info = CASE WHEN group_info_epoch <= %s THEN group_info END,
+                           group_info_epoch = CASE WHEN group_info_epoch <= %s THEN group_info_epoch END
+                       WHERE chat_id = %s""", (epoch, OWNER_ONLY_MINUTES, epoch, epoch, chat_id))
+    return jsonify({'epoch': epoch, 'sender_user_id': commit['sender_user_id']})
 
 
 @bp.route('/chats/<int:chat_id>/group-info', methods=['PUT'])
@@ -732,8 +815,18 @@ def post_application_message(user_id, chat_id):
         blocked = _direct_block(cur, chat, user_id)
         if blocked == 'by_sender':
             return _error('You blocked this person. Unblock them to send messages.', 403)
+        if _over_daily_storage(user_id, body['data']):  # before the block, so reaching it can't reveal one
+            return _error(STORED_TOO_MUCH, 429)
         if blocked == 'by_peer':
-            return jsonify({'id': 0})  # looks sent, so the block stays private (safety.py); nothing is stored
+            # Looks sent, so the block stays private (safety.py): a real id, or this person's messages would all share
+            # one and jump about in their own chat, and their chat list moves. Nothing they wrote is stored.
+            # ponytail: hidden in the app, not from someone calling this API by hand, who can see their message isn't
+            # listed; that would take storing it for them alone
+            cur.execute('UPDATE chats SET held_at = CURRENT_TIMESTAMP, held_sender_id = %s WHERE chat_id = %s', (user_id, chat_id))
+            cur.execute("SELECT nextval(pg_get_serial_sequence('mls_messages', 'id')) AS id")
+            return jsonify({'id': cur.fetchone()['id']})
+        if user_id == chat['owner_id']:
+            _owner_reached(cur, chat_id, body['epoch'])
         cur.execute('''INSERT INTO mls_messages (chat_id, epoch, kind, data, sender_user_id, expires_at)
                        VALUES (%s, %s, 'application', %s, %s, CURRENT_TIMESTAMP + make_interval(secs => %s))
                        RETURNING id''', (chat_id, body['epoch'], body['data'], user_id, ttl))
@@ -751,10 +844,11 @@ def delete_application_message(user_id, chat_id, message_id):
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
             return _error('Chat not found', 404)
-        cur.execute('''SELECT sender_user_id FROM mls_messages
-                       WHERE id = %s AND chat_id = %s AND kind = 'application' ''', (message_id, chat_id))
+        cur.execute('SELECT kind, sender_user_id FROM mls_messages WHERE id = %s AND chat_id = %s', (message_id, chat_id))
         row = cur.fetchone()
-        if not row:
+        if not row:  # already gone, or held back by a block: the same answer, so asking can't reveal one
+            return jsonify({'success': True})
+        if row['kind'] != 'application':
             return _error('Message not found', 404)
         if row['sender_user_id'] != user_id:
             return _error('Only the author can delete the stored copy of this message', 403)

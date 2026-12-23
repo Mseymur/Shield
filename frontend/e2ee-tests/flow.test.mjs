@@ -217,7 +217,7 @@ test('leave, decline, pending joins and matching safety numbers', { skip: !DB },
   assert.deepEqual(await bobKeys(), laptopKeys);
   assert.deepEqual(await alice.e2ee.keyChanges(chat.id), []);
   await bob.e2ee.leave(chat.id);
-  assert.equal((await bob.e2ee.sync(chat.id)).status, 'removed');
+  assert.deepEqual(await bob.e2ee.sync(chat.id), { status: 'pending', messages: [], replaced: null }); // nothing kept here
   await alice.e2ee.sync(chat.id); // owner's device removes Bob's keys from the group
   assert.deepEqual((await alice.e2ee.groupMembers(chat.id)).map((m) => m.userId), [alice.userId]);
   await alice.e2ee.send(chat.id, 'after bob left');

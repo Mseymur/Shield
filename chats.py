@@ -123,12 +123,14 @@ def list_chats(user_id):
                        AS message_count,
                    (SELECT MAX(x.id) FROM mls_messages x WHERE x.chat_id = c.chat_id) AS last_message_id,
                    GREATEST((SELECT MAX(m.timestamp::timestamp) FROM messages m WHERE m.chat_id = c.chat_id),
-                            (SELECT MAX(x.created_at) FROM mls_messages x WHERE x.chat_id = c.chat_id)) AS last_activity
+                            (SELECT MAX(x.created_at) FROM mls_messages x WHERE x.chat_id = c.chat_id),
+                            -- messages a block held back (e2ee.py): the sender's own list moves as if they were sent
+                            CASE WHEN c.held_sender_id = %s THEN c.held_at END) AS last_activity
             FROM chats c
             WHERE c.user1_id = %s OR c.user2_id = %s
                OR EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id = c.chat_id AND cm.user_id = %s)
             ORDER BY last_activity DESC NULLS LAST, c.created_at DESC
-        ''', (user_id, user_id, user_id))
+        ''', (user_id, user_id, user_id, user_id))
         rows = cur.fetchall()
         chats = [chat_summary(row, user_id, count_members(cur, row), row['message_count'],
                               direct_peer(cur, row, user_id), row['last_message_id']) for row in rows]

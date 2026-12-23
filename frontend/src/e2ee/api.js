@@ -47,8 +47,10 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
     leave: (chatId) => call('POST', `${chat(chatId)}/leave`),
     uploadMedia: (chatId, deviceId, ciphertext) => bytes('POST', `${chat(chatId)}/media?device_id=${deviceId}`, ciphertext)
       .then((r) => r.json()),
-    fetchMedia: (chatId, deviceId, mediaId) => bytes('GET', `${chat(chatId)}/media/${mediaId}?device_id=${deviceId}`)
+    fetchMedia: (chatId, deviceId, mediaId) => bytes('GET', `${chat(chatId)}/media/${mediaId}?device_id=${deviceId}&keep=1`)
       .then(async (r) => new Uint8Array(await r.arrayBuffer())),
+    // This device saved it: the server may let its copy go
+    mediaReceived: (chatId, deviceId, mediaId) => call('POST', `${chat(chatId)}/media/${mediaId}/received?device_id=${deviceId}`),
     deleteMedia: (chatId, mediaId) => call('POST', `${chat(chatId)}/media/${mediaId}/delete`),
     removalVotes: (chatId) => call('GET', `${chat(chatId)}/removal-votes`),
     startRemovalVote: (chatId, body) => call('POST', `${chat(chatId)}/removal-votes`, body),
@@ -61,6 +63,8 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
     approveJoinRequest: (chatId, requestId, approval) =>
       call('POST', `${chat(chatId)}/join-requests/${requestId}/approve`, approval),
     postCommit: (chatId, body) => call('POST', `${chat(chatId)}/commits`, body),
+    // The owner takes back a commit nobody could apply, and everything after it
+    undoCommit: (chatId, epoch) => call('POST', `${chat(chatId)}/undo`, { epoch }),
     // The current epoch's public GroupInfo, from which a member's new device joins by itself
     groupInfo: (chatId) => call('GET', `${chat(chatId)}/group-info`),
     publishGroupInfo: (chatId, epoch, groupInfo) => call('PUT', `${chat(chatId)}/group-info`, { epoch, group_info: groupInfo }),

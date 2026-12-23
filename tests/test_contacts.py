@@ -10,7 +10,7 @@ import psycopg2
 import Chat
 from conftest import TEST_DB
 from test_e2ee import device, mls, reset_rate_limits, upload_key_packages
-from test_security import AUTH, code_for, register
+from test_security import AUTH, NAME_CT, code_for, register
 
 NOT_WORKING = "That code didn't work"
 
@@ -235,6 +235,18 @@ def test_blocks_stay_private_in_a_direct_chat():
     url = f"/api/e2ee/chats/{chat['id']}/messages"
     to_alice = bob.post(url, json={'epoch': 1, 'data': direct_message(chat['id'], bob_id, alice_id, 1, 1)})
     assert to_alice.status_code == 200  # looks sent...
+    again = bob.post(url, json={'epoch': 1, 'data': direct_message(chat['id'], bob_id, alice_id, 1, 1)})
+    assert 0 < to_alice.get_json()['id'] < again.get_json()['id']  # ...each with an id of its own, in order...
+    gone = [bob.post(f"{url}/{n}/delete") for n in (again.get_json()['id'], 10 ** 9)]
+    assert [(r.status_code, r.get_json()) for r in gone] == [(200, {'success': True})] * 2  # ...and can be deleted
+    other = bob.post('/api/chats/create', data={'name_ct': NAME_CT, 'is_group': '1', 'e2ee': '1'}).get_json()['chat']
+    sql("UPDATE chats SET created_at = now() - interval '1 hour'")
+    sql("INSERT INTO mls_messages (chat_id, epoch, kind, data, created_at) VALUES (%s, 0, 'application', 'x', now() - interval '1 minute')", (other['id'],))
+    assert bob.get('/api/chats').get_json()['chats'][0]['id'] == chat['id']  # his list moves as if it was sent
+    alice.post(f'/api/safety/blocks/{bob_id}/delete')  # unblocking doesn't move it back, which would say so too
+    assert bob.get('/api/chats').get_json()['chats'][0]['id'] == chat['id']
+    alice.post('/api/safety/blocks', json={'user_id': bob_id})
+    sql("DELETE FROM mls_messages WHERE chat_id = %s", (other['id'],))
     assert sql("SELECT COUNT(*) FROM mls_messages WHERE kind = 'application'") == [(0,)]  # ...but isn't
     from_alice = alice.post(url, json={'epoch': 1, 'data': direct_message(chat['id'], bob_id, alice_id, 1, 1)})
     assert from_alice.status_code == 403  # the blocker knows they blocked

@@ -14,6 +14,7 @@ import MessageList from '../components/MessageList';
 import MessageMenu from '../components/MessageMenu';
 import MembersSheet, { useVerification } from '../components/MembersSheet';
 import RemovalVotes from '../components/RemovalVotes';
+import RepairNotice from '../components/RepairNotice';
 import AttachButton from '../components/AttachButton';
 import { fileSize } from '../components/FileBubble';
 import JoinRequestsSheet from '../components/JoinRequestsSheet';
@@ -87,7 +88,7 @@ const Room = ({ chatId }) => {
   const { username, userId } = useAuth();
   const { showError, showSuccess } = useNotification();
   const {
-    client, ready, error: e2eeError, retry: retryE2EE, reset: resetE2EE, isKnownE2EE, seenPatterns, brokenReason, needsPassword,
+    client, ready, error: e2eeError, retry: retryE2EE, isKnownE2EE, seenPatterns, brokenReason, needsPassword,
   } = useE2EE();
   const { chat, setChat, loadState, reload: reloadChat, retry: retryChat } = useChat(chatId);
   // This browser, not the server, decides whether a chat is end-to-end encrypted: a server that suddenly
@@ -482,11 +483,24 @@ const Room = ({ chatId }) => {
     navigate('/chat');
   }, 'Couldn’t delete the chat.');
 
-  const handleReset = () => runConfirmed(async () => {
-    await resetE2EE();
-    showSuccess('Encryption reset on this browser');
-    navigate('/chat');
-  }, 'Couldn’t reset encryption on this browser.');
+  // The owner's device takes back the change no device could apply, then everyone's copy catches up. Who sent it is only
+  // the server's record, so the owner is asked about them, never told it's certain
+  const handleRepair = async () => {
+    setIsBusy(true);
+    try {
+      const senderId = await client.repair(chatId);
+      e2ee.refresh();
+      reloadChat();
+      const sender = chat.kind !== 'direct' && (chat.members || []).find((member) => member.id === senderId);
+      if (sender) setConfirming({ remove: sender, brokeChat: true }); // says it's repaired too: a toast would cover it
+      else showSuccess('Chat repaired');
+    } catch (error) {
+      console.error('Couldn’t repair the chat:', error);
+      showError(`Couldn’t repair the chat. ${RETRY}`);
+    } finally {
+      setIsBusy(false);
+    }
+  };
 
   const handleLeave = () => runConfirmed(async () => {
     await client.leave(chatId);
@@ -664,32 +678,18 @@ const Room = ({ chatId }) => {
         </RoomNotice>
       );
     }
-    if (isE2ee && e2ee.status === 'broken') {
+    if (isE2ee && e2ee.status === 'broken' && brokenBy) {
       return (
+        // No reset offered: it would erase this browser's pins, and a fresh device would then trust the fake one
         <RoomNotice title="This browser can’t read this chat anymore">
-          {brokenBy ? (
-            // No reset here: it would erase this browser's pins, and a fresh device would then trust the fake one
-            <>
-              <p>
-                <bdi>{brokenBy}</bdi>’s device wasn’t signed by their account, so Shield stopped following this chat on
-                this device. That device can’t read your messages.
-              </p>
-              <p>
-                Tell <bdi>{brokenBy}</bdi> outside Shield. Then start a new chat with the people you trust, and compare
-                safety numbers there.
-              </p>
-            </>
-          ) : (
-            <>
-              <p>It couldn’t apply a change to the chat’s encryption, so it can’t decrypt new messages.</p>
-              <p>Resetting encryption on this browser sets it up again; a member then approves it for each chat.</p>
-              {resetE2EE && (
-                <button type="button" className="btn btn-secondary" onClick={() => setConfirming('reset')}>
-                  Reset encryption on this browser
-                </button>
-              )}
-            </>
-          )}
+          <p>
+            <bdi>{brokenBy}</bdi>’s device wasn’t signed by their account, so Shield stopped following this chat on
+            this device. That device can’t read your messages.
+          </p>
+          <p>
+            Tell <bdi>{brokenBy}</bdi> outside Shield. Then start a new chat with the people you trust, and compare
+            safety numbers there.
+          </p>
         </RoomNotice>
       );
     }
@@ -717,6 +717,10 @@ const Room = ({ chatId }) => {
     }
     return (
       <>
+        {isE2ee && e2ee.status === 'broken' && (
+          <RepairNotice isOwner={isOwner} ownerName={ownerName} isBusy={isBusy} onRepair={handleRepair}
+            onLeave={chat.kind === 'direct' ? undefined : () => setConfirming('leave')} />
+        )}
         {changedContacts.length > 0 && (
           <p className="room-legacy-note room-security-alert" role="alert">
             {changedContacts.map((member) => member.username).join(', ')}
@@ -1052,24 +1056,12 @@ const Room = ({ chatId }) => {
         />
       )}
 
-      {confirming === 'reset' && (
-        <ConfirmDialog
-          danger
-          busy={isBusy}
-          title="Reset encryption on this browser?"
-          body="This browser’s keys and its message history are erased, and you’re signed out everywhere else. Members must approve this browser again in each encrypted chat."
-          confirmLabel="Reset encryption"
-          onConfirm={handleReset}
-          onCancel={closeConfirm}
-        />
-      )}
-
       {confirming === 'leave' && (
         <ConfirmDialog
           danger
           busy={isBusy}
           title="Leave this chat?"
-          body="You’ll stop receiving its messages. To come back, you’d need the join code and a member’s approval."
+          body="You’ll stop receiving its messages, and the ones on this device are deleted. To come back, you’d need the join code and a member’s approval."
           confirmLabel="Leave chat"
           onConfirm={handleLeave}
           onCancel={closeConfirm}
@@ -1081,7 +1073,9 @@ const Room = ({ chatId }) => {
           danger
           busy={isBusy}
           title={`Remove ${confirming.remove.username}?`}
-          body={isE2ee
+          body={confirming.brokeChat
+            ? 'The chat is repaired. According to Shield’s server, they sent the change that stopped this chat. If you keep them, they could do it again.'
+            : isE2ee
             ? 'Their devices are removed from the chat’s encryption and can’t read new messages.'
             : 'They’ll lose access to this chat and its messages.'}
           confirmLabel="Remove"

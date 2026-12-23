@@ -12,7 +12,7 @@ const RETRY = 'Check your connection and try again.';
 // Same words as the room's own dialogs (ChatRoom.js), so leaving from the list and from the chat read alike
 const CONFIRM = {
   deleteChat: { title: 'Delete this chat?', body: 'Everyone in it loses the chat and its messages. This can’t be undone.', label: 'Delete chat' },
-  leave: { title: 'Leave this chat?', body: 'You’ll stop receiving its messages. To come back, you’d need the join code and a member’s approval.', label: 'Leave chat' },
+  leave: { title: 'Leave this chat?', body: 'You’ll stop receiving its messages, and the ones on this device are deleted. To come back, you’d need the join code and a member’s approval.', label: 'Leave chat' },
 };
 
 /**

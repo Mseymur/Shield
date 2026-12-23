@@ -103,12 +103,39 @@ def test_uploads_are_rate_limited_and_capped_per_person():
     assert r.status_code == 507 and 'your photos' in r.get_json()['error']  # hers, stored but not yet fetched: full
 
 
-def test_photos_stop_before_they_could_crowd_out_chats():
+def test_photos_stop_before_they_could_crowd_out_chats(monkeypatch):
     alice, bob, alice_dev, bob_dev, chat_id = pair_in_chat()
-    upload(bob, chat_id, bob_dev, data=b'x')
-    sql('UPDATE media_blobs SET size = %s', (media.MAX_BYTES_TOTAL,))  # everyone's photos together
-    r = upload(alice, chat_id, alice_dev, data=b'x')
+    half = media.MAX_BYTES_TOTAL // 2
+    hers, older, newer = (upload(c, chat_id, d, data=b'x').get_json()['id']
+                          for c, d in ((alice, alice_dev), (bob, bob_dev), (bob, bob_dev)))
+    sql('UPDATE media_blobs SET size = 10 WHERE id = %s', (hers,))
+    sql('UPDATE media_blobs SET size = %s WHERE id IN (%s, %s)', (half, older, newer))  # everyone's photos: full
+    # Bob holds the most: he can't add more, and his oldest makes room for Alice, who holds next to nothing
+    monkeypatch.setattr(media, 'MAX_BYTES_PER_USER', media.MAX_BYTES_TOTAL * 2)
+    r = upload(bob, chat_id, bob_dev, data=b'x')
     assert r.status_code == 507 and r.get_json()['error'] == media.STORAGE_FULL
+    assert upload(alice, chat_id, alice_dev, data=b'x').status_code == 200
+    left = [row[0] for row in sql('SELECT id FROM media_blobs ORDER BY id')]
+    assert older not in left and hers in left and newer in left
+
+    # Making room deletes nothing when it wouldn't be enough
+    sql('UPDATE media_blobs SET size = CASE WHEN id = %s THEN %s ELSE 0 END', (newer, half * 2))
+    monkeypatch.setattr(media, 'MAX_BYTES_PER_USER', half * 4)
+    sql('UPDATE media_blobs SET size = %s WHERE id = %s', (half * 2 - 1, hers))
+    assert upload(alice, chat_id, alice_dev, data=b'x').status_code == 507
+    assert [row[0] for row in sql('SELECT id FROM media_blobs ORDER BY id')] == left
+
+
+def test_a_download_that_broke_off_can_be_tried_again():
+    alice, bob, alice_dev, bob_dev, chat_id = pair_in_chat()
+    media_id = upload(alice, chat_id, alice_dev).get_json()['id']
+    url = f'/api/e2ee/chats/{chat_id}/media/{media_id}'
+    for _ in range(2):  # the first answer never arrived
+        assert bob.get(f'{url}?device_id={bob_dev}&keep=1').data == BLOB
+    assert bob.post(f'{url}/received?device_id={alice_dev}').status_code == 404  # only for one's own device
+    for _ in range(2):  # so may the confirmation's answer
+        assert bob.post(f'{url}/received?device_id={bob_dev}').status_code == 200
+    assert sql('SELECT count(*) FROM media_blobs') == [(0,)]
 
 
 def test_what_shield_stores_counts_your_photos():

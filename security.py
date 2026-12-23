@@ -87,18 +87,19 @@ def json_body():
     return body if isinstance(body, dict) else {}
 
 
-def is_rate_limited(key, limit, window_seconds):
-    """Fixed-window counter in Postgres so it holds across serverless instances."""
+def is_rate_limited(key, limit, window_seconds, cost=1):
+    """Fixed-window counter in Postgres so it holds across serverless instances. cost: what this call uses up of the
+    limit (bytes, for a storage allowance)."""
     with db() as cur:
         cur.execute('''
-            INSERT INTO rate_limits (key, window_start, count) VALUES (%s, CURRENT_TIMESTAMP, 1)
+            INSERT INTO rate_limits (key, window_start, count) VALUES (%s, CURRENT_TIMESTAMP, %s)
             ON CONFLICT (key) DO UPDATE SET
                 count = CASE WHEN rate_limits.window_start < CURRENT_TIMESTAMP - make_interval(secs => %s)
-                             THEN 1 ELSE rate_limits.count + 1 END,
+                             THEN EXCLUDED.count ELSE LEAST(rate_limits.count::bigint + EXCLUDED.count, 2000000000)::int END,
                 window_start = CASE WHEN rate_limits.window_start < CURRENT_TIMESTAMP - make_interval(secs => %s)
                                     THEN CURRENT_TIMESTAMP ELSE rate_limits.window_start END
             RETURNING count
-        ''', (key, window_seconds, window_seconds))
+        ''', (key, min(cost, 2_000_000_000), window_seconds, window_seconds))  # the column is a 32-bit integer
         return cur.fetchone()['count'] > limit
 
 
