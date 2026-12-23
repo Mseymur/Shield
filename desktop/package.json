@@ -1,7 +1,7 @@
 {
   "name": "shield-desktop",
   "productName": "Shield",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "Shield desktop app: the bundled web client, talking only to the Shield server",
   "author": "Shield",
   "private": true,
