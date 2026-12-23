@@ -10,7 +10,7 @@ from conftest import TEST_DB
 from migrate import housekeeping
 from test_e2ee import device, e2ee_chat, request_and_approve, setup_pair, upload_key_packages
 from test_passkeys import add_passkey, time_passes
-from test_security import AUTH, code_for, create_chat, older_session, register, user_id
+from test_security import AUTH, NAME_CT, code_for, create_chat, older_session, register, user_id
 
 __all__ = ['e2ee_chat']  # pytest fixture/setup imported for its side effect (keeps pyflakes quiet)
 
@@ -62,6 +62,17 @@ def test_a_blocked_joiner_gets_exactly_the_invalid_code_answer():
         invalid = bob.post(path, data={'chat_code': wrong_code})
         assert (blocked.status_code, blocked.get_json()) == (invalid.status_code, invalid.get_json())
         assert blocked.status_code == 404
+
+
+def test_a_blocked_member_still_sees_where_the_current_code_leads():
+    alice, bob = register('alice')[0], register('bob')[0]
+    chat = alice.post('/api/chats/create', data={'name_ct': NAME_CT, 'is_group': '1', 'e2ee': '1'}).get_json()['chat']
+    sql("INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (%s, %s, now()::text)", (chat['id'], user_id(bob)))
+    ask = lambda: [(r.status_code, r.get_json()) for r in (
+        bob.post(path, data={'chat_code': chat['join_code']}) for path in ('/api/chats/preview', '/api/chats/join'))]
+    before = ask()
+    assert block(alice, user_id(bob)).status_code == 200
+    assert ask() == before
 
 
 def test_blocking_works_one_way_only():

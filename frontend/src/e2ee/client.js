@@ -114,8 +114,11 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
   async function pinFromLocalTrees() {
     for (const chatId of await store.listGroupIds()) {
       const group = await store.getGroup(chatId);
-      if (group && !group.removed && !group.broken) {
-        await learnPins(deserializeState(group.state, config)).catch((error) => console.warn('Pins:', error.message));
+      if (!group || group.removed || group.broken) continue;
+      try {
+        await learnPins(deserializeState(group.state, config));
+      } catch (error) { // one unreadable chat must not stop the app from starting
+        console.warn('Pins:', error.message);
       }
     }
     if (!(await store.get(PINS))) await store.put(PINS, {});
@@ -245,7 +248,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
         epoch: info.epoch, commit: toB64(joined.commitBytes), external: true, device_id: device.id,
       });
       // Back in the group this device was replaced in: keep its own history (as joinAndSave does)
-      if (!((existing?.removed || existing?.broken) && existing.ownerId === joined.ownerId)) await store.resetChat(chatId);
+      if (!isSameChat(existing, joined.ownerId)) await store.resetChat(chatId);
       await saveGroup(chatId, { ...keptFrom(existing), lastId: id, skipIds: [], ownerId: joined.ownerId, createdAt: Date.now(), signInMark: signInMark() },
         joined.state, {}, comeBackLines(existing, joined.state, id));
       lastSelfJoinTry.delete(chatId);
@@ -273,15 +276,22 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
   }
 
   const isOnHold = (group) => !!group?.broken && !group.removed;
+  const isSameChat = (group, ownerId) => !!(group?.removed || group?.broken) && group.ownerId === ownerId;
 
   // What a device keeps when it comes back, and the line that says what changed meanwhile
   const keptFrom = (group) => (isOnHold(group) ? { timer: group.timer, usedVotes: group.usedVotes } : {});
   const backLine = ([event], id, at) => systemRecord(id, at, [event?.body, 'This chat was on hold and works again'].filter(Boolean).join(' · '),
     event?.subjects ?? [], event?.events ?? []);
+  // A device that was replaced and comes back has no check on who joined meanwhile (people may have), so the line
+  // names them: nobody can be slipped in unseen
   const comeBackLines = (group, after, id) => {
-    if (!isOnHold(group)) return [];
+    const before = heldBefore(group);
+    if (!before) return [];
     const at = new Date().toISOString();
-    return [backLine(membershipEvent(heldBefore(group), after, id, at, 'Someone'), id, at)];
+    const lines = membershipEvent(before, after, id, at, 'Someone');
+    if (isOnHold(group)) return [backLine(lines, id, at)];
+    const people = (state) => String([...new Set(members(state).map((m) => m.userId))].sort());
+    return people(before) === people(after) ? [] : lines;
   };
 
   /** Owner of a new chat: create its MLS group locally. The server never sees a group key. */
@@ -289,6 +299,8 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
    *  'direct' (two friends; peerId is the other one, named in the group id). */
   async function createGroup(chatId, kind = 'group', peerId = null) {
     return withChat(chatId, async () => {
+      // The server picks the id: naming a chat this device already has must not erase it
+      if (await store.getGroup(chatId)) throw new Error('This device already has a chat with this number');
       const keyPackage = await newKeyPackage(identity(), signatureKeys());
       const state = await createChatGroup(chatId, device.userId, keyPackage, config, kind, peerId);
       await store.resetChat(chatId);
@@ -308,9 +320,10 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     const friendLine = friendGreeting(welcome, state, ownerId, kind);
     // Rejoining the same group (this device was replaced by a newer one, then the person came back): keep its own
     // history. Any other group under this chat id starts empty.
-    if (!((existing?.removed || existing?.broken) && existing.ownerId === ownerId)) await store.resetChat(welcome.chat_id);
+    const isBack = isSameChat(existing, ownerId);
+    if (!isBack) await store.resetChat(welcome.chat_id);
     await saveGroup(welcome.chat_id, { ...keptFrom(existing), lastId: welcome.commit_id, skipIds: [], ownerId, createdAt: Date.now(), signInMark: signInMark() },
-      state, {}, isOnHold(existing) ? comeBackLines(existing, state, welcome.commit_id) : friendLine);
+      state, {}, isBack ? comeBackLines(existing, state, welcome.commit_id) : friendLine);
   }
 
   // The friend's side of "You and <name> are friends now" (the owner's side comes from its own add commit). Only on
@@ -489,7 +502,15 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
   async function syncLocked(chatId) {
     let group = await store.getGroup(chatId);
     if (!group || group.removed) return group;
-    let state = deserializeState(group.state, config);
+    let state;
+    try {
+      state = deserializeState(group.state, config);
+    } catch (error) {
+      // Saved by another version of Shield. On hold for now, but never saved as such: nothing here may replace what the
+      // right version can still open, and the messages stay readable meanwhile
+      console.error('Saved chat not readable by this version:', error);
+      return { ...group, broken: 'unreadable', unreadable: true };
+    }
     let { lastId } = group;
     const skip = new Set(group.skipIds);
     const stampedMark = group.signInMark; // as of the last sync: a later page in this one must not count
@@ -596,14 +617,14 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
       await commitWith(chatId, async (state) => ({ result: await selfUpdate(state), body: {} }));
       await withChat(chatId, async () => {
         const saved = await store.getGroup(chatId);
-        await store.saveSync(chatId, { ...saved, lastSelfUpdate: Date.now() });
+        if (saved) await store.saveSync(chatId, { ...saved, lastSelfUpdate: Date.now() }); // left meanwhile: nothing to keep
       });
     } catch (error) {
       console.warn('Key refresh postponed:', error.message); // retried on the next sync
     }
   }
 
-  /** Pull welcomes and new messages. Returns {status, messages} where status is joined|pending|removed|broken. */
+  /** Pull welcomes and new messages. Returns {status, messages} where status is joined|pending|removed|broken|unreadable. */
   async function sync(chatId) {
     await processWelcomes();
     let group = await withChat(chatId, () => syncLocked(chatId));
@@ -626,7 +647,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     await history.backupIfDue();
     const waiting = (await store.get(unconfirmedKey(chatId))) ? 'unconfirmed' : 'pending';
     const removed = group?.replaced ? 'replaced' : 'removed';
-    const status = !group ? waiting : group.removed ? removed : group.broken ? 'broken' : 'joined';
+    const status = !group ? waiting : group.removed ? removed : group.unreadable ? 'unreadable' : group.broken ? 'broken' : 'joined';
     return { status, messages: await store.getMessages(chatId), replaced: group?.replaced ?? null };
   }
 

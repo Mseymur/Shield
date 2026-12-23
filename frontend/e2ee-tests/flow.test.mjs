@@ -264,14 +264,14 @@ test('review fixes: lost commit response, delete rights, revoked devices, no dow
   assert.equal(await carol.e2ee.isKnownE2EE(String(chat.id)), true);
 });
 
-test('a new group never shows history left over from an earlier chat with the same id', { skip: !DB }, async () => {
+test('a new group neither shows nor erases an earlier chat with the same id', { skip: !DB }, async () => {
   const alice = await user('alice4');
   const { chat } = await alice.form('/api/chats/create', { name_ct: NAME_CT, is_group: '1', e2ee: '1' });
   await alice.e2ee.createGroup(chat.id);
   await alice.e2ee.send(chat.id, 'from the old chat');
-  // Same chat id again on this browser (e.g. after a server database restore): history must start empty
-  await alice.e2ee.createGroup(chat.id);
-  assert.deepEqual((await alice.e2ee.sync(chat.id)).messages.filter((m) => !m.system), []);
+  // The same id again on this browser (a server database restored, or a server that wants it gone): refused
+  await assert.rejects(alice.e2ee.createGroup(chat.id), /already has a chat/);
+  assert.deepEqual((await alice.e2ee.sync(chat.id)).messages.filter((m) => !m.system).map((m) => m.body), ['from the old chat']);
 });
 
 const DAY_SECONDS = 86400;

@@ -229,31 +229,57 @@ def test_blocks_stay_private_in_a_direct_chat():
     sql('UPDATE chats SET mls_epoch = 1 WHERE chat_id = %s', (chat['id'],))
     sql('INSERT INTO chat_members (chat_id, user_id, joined_at) VALUES (%s, %s, now()::text) ON CONFLICT DO NOTHING',
         (chat['id'], alice_id))
-    alice.post('/api/safety/blocks', json={'user_id': bob_id})
-    assert contacts_of(alice) == [] and contacts_of(bob) == []
-
     url = f"/api/e2ee/chats/{chat['id']}/messages"
-    to_alice = bob.post(url, json={'epoch': 1, 'data': direct_message(chat['id'], bob_id, alice_id, 1, 1)})
-    assert to_alice.status_code == 200  # looks sent...
-    again = bob.post(url, json={'epoch': 1, 'data': direct_message(chat['id'], bob_id, alice_id, 1, 1)})
-    assert 0 < to_alice.get_json()['id'] < again.get_json()['id']  # ...each with an id of its own, in order...
-    gone = [bob.post(f"{url}/{n}/delete") for n in (again.get_json()['id'], 10 ** 9)]
-    assert [(r.status_code, r.get_json()) for r in gone] == [(200, {'success': True})] * 2  # ...and can be deleted
-    other = bob.post('/api/chats/create', data={'name_ct': NAME_CT, 'is_group': '1', 'e2ee': '1'}).get_json()['chat']
-    sql("UPDATE chats SET created_at = now() - interval '1 hour'")
-    sql("INSERT INTO mls_messages (chat_id, epoch, kind, data, created_at) VALUES (%s, 0, 'application', 'x', now() - interval '1 minute')", (other['id'],))
-    assert bob.get('/api/chats').get_json()['chats'][0]['id'] == chat['id']  # his list moves as if it was sent
-    alice.post(f'/api/safety/blocks/{bob_id}/delete')  # unblocking doesn't move it back, which would say so too
-    assert bob.get('/api/chats').get_json()['chats'][0]['id'] == chat['id']
+    send = lambda: bob.post(url, json={'epoch': 1, 'data': direct_message(chat['id'], bob_id, alice_id, 1, 1)})
+    seen_by = lambda who: ([m['id'] for m in who.get(f'{url}?after=0').get_json()['messages']],
+                           next((c['message_count'], c['last_message_id']) for c in who.get('/api/chats').get_json()['chats']
+                                if c['id'] == chat['id']))
+    before = send().get_json()['id']
     alice.post('/api/safety/blocks', json={'user_id': bob_id})
-    sql("DELETE FROM mls_messages WHERE chat_id = %s", (other['id'],))
-    assert sql("SELECT COUNT(*) FROM mls_messages WHERE kind = 'application'") == [(0,)]  # ...but isn't
+    held = send()
+    assert (held.status_code, list(held.get_json())) == (200, ['id'])
+    held = held.get_json()['id']
+    # Everything the server tells bob is what it would say without a block; alice's side doesn't move at all
+    assert seen_by(bob) == ([before, held], (2, held))
+    assert seen_by(alice) == ([before], (1, before))
+    alice.post(f'/api/safety/blocks/{bob_id}/delete')
+    assert seen_by(bob) == ([before, held], (2, held)) and seen_by(alice) == ([before], (1, before))  # never delivered late
+    after = send().get_json()['id']
+    assert seen_by(bob)[0] == [before, held, after] and seen_by(alice)[0] == [before, after]
+    alice.post('/api/safety/blocks', json={'user_id': bob_id})
+
+    other = bob.post('/api/chats/create', data={'name_ct': NAME_CT, 'is_group': '1', 'e2ee': '1'}).get_json()['chat']
+    sql("UPDATE mls_messages SET created_at = now() - interval '1 hour' WHERE NOT only_for_sender")
+    sql("INSERT INTO mls_messages (chat_id, epoch, kind, data, created_at) VALUES (%s, 0, 'application', 'x', now() - interval '1 minute')", (other['id'],))
+    assert bob.get('/api/chats').get_json()['chats'][0]['id'] == chat['id']  # his list moved when he wrote
+    assert alice.post(f'{url}/{held}/delete').get_json() == {'success': True}  # like an id that doesn't exist...
+    assert held in seen_by(bob)[0]  # ...and it stays
+    for _ in range(2):
+        gone = bob.post(f'{url}/{held}/delete')
+        assert (gone.status_code, gone.get_json()) == (200, {'success': True})
+    assert seen_by(bob)[0] == [before, after]
     from_alice = alice.post(url, json={'epoch': 1, 'data': direct_message(chat['id'], bob_id, alice_id, 1, 1)})
     assert from_alice.status_code == 403  # the blocker knows they blocked
     # Commits still go through, so the blocked person's group state never forks (which would reveal the block)
     commit = bob.post(f"/api/e2ee/chats/{chat['id']}/commits",
                       json={'epoch': 1, 'commit': direct_message(chat['id'], bob_id, alice_id, 1, 3)})
     assert commit.status_code == 200, commit.get_json()
+
+
+def test_a_blocked_friends_key_refresh_does_not_move_the_blockers_list_nor_the_block_withdraw_their_device():
+    alice, _ = register('alice')
+    bob, _ = register('bob')
+    chat = befriend(bob, alice)['chat']  # alice owns it
+    bob_dev = device(bob, 'bob')['device_id']
+    assert bob.post(f"/api/e2ee/chats/{chat['id']}/join-requests", json={'device_id': bob_dev}).status_code == 200
+    other = alice.post('/api/chats/create', data={'name_ct': NAME_CT, 'is_group': '1', 'e2ee': '1'}).get_json()['chat']
+    sql("INSERT INTO mls_messages (chat_id, epoch, kind, data) VALUES (%s, 0, 'application', 'x')", (other['id'],))
+    alice.post('/api/safety/blocks', json={'user_id': user_id(bob)})
+    assert sql('SELECT count(*) FROM join_requests') == [(1,)]
+    commit = direct_message(chat['id'], user_id(alice), user_id(bob), 0, 3)
+    assert bob.post(f"/api/e2ee/chats/{chat['id']}/commits", json={'epoch': 0, 'commit': commit}).status_code == 200
+    assert alice.get('/api/chats').get_json()['chats'][0]['id'] == other['id']
+    assert bob.get('/api/chats').get_json()['chats'][0]['id'] == chat['id']
 
 
 def test_removing_a_contact_removes_it_for_both_and_keeps_the_chat():

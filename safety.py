@@ -67,7 +67,8 @@ def add_block(user_id):
         forget_pair(cur, user_id, blocked_id)  # blocking ends a friendship too; their direct chat stays
         # Withdraw their pending requests to join chats the blocker owns, so no other member can let them in
         cur.execute('''DELETE FROM join_requests r USING devices d, chats c
-                       WHERE d.id = r.device_id AND c.chat_id = r.chat_id AND d.user_id = %s AND c.user1_id = %s''',
+                       WHERE d.id = r.device_id AND c.chat_id = r.chat_id AND d.user_id = %s AND c.user1_id = %s
+                         AND c.kind <> 'direct' -- their own new device in a chat they stay in: it would tell them''',
                     (blocked_id, user_id))
     return jsonify({'success': True})
 

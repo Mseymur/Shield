@@ -1,5 +1,7 @@
 """Repairing a chat after a commit nobody can apply (e2ee.py undo_commit), and what one account may store in a day.
 The devices' side is in frontend/e2ee-tests/repairflow.test.mjs."""
+from pathlib import Path
+
 import e2ee
 from test_e2ee import (FAKE_SIGNATURE, app_blob, commit_blob, device, register, request_and_approve, reset_rate_limits, setup_pair,
                        upload_key_packages)
@@ -120,6 +122,19 @@ def test_an_owner_whose_way_back_in_got_no_answer_can_still_repair():
         'epoch': 3, 'commit': public_commit(chat['id'], 3), 'external': True, 'device_id': laptop['device_id']})
     assert r.status_code == 200, r.get_json()
     assert undo(alice, chat, 2).get_json()['sender_user_id'] == mallory_id
+
+
+def test_the_migration_counts_the_owners_epochs_like_the_server_does():
+    alice, _, _, _, chat = group_of_three()
+    url = f"/api/e2ee/chats/{chat['id']}/commits"
+    laptop = device(alice, 'alice-laptop')
+    assert alice.post(url, json={'epoch': 2, 'commit': public_commit(chat['id'], 2), 'external': True,
+                                 'device_id': laptop['device_id']}).status_code == 200
+    live = sql('SELECT owner_epoch FROM chats')
+    script = (Path(__file__).parent.parent / 'migrations/028_repair_and_limits.sql').read_text()
+    sql('UPDATE chats SET owner_epoch = 0')
+    sql(script[script.index('UPDATE chats c'):script.index('-- Who a commit let in')])
+    assert sql('SELECT owner_epoch FROM chats') == live == [(2,)]
 
 
 def test_undoing_forgets_approvals_given_since():

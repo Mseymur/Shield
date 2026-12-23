@@ -777,6 +777,10 @@ def get_group_info(user_id, chat_id):
     return jsonify({'epoch': row['group_info_epoch'], 'group_info': row['group_info']})
 
 
+# Which messages (x) someone may know of: %s is the viewer. A blocked person's are for themselves alone
+VISIBLE = '(NOT x.only_for_sender OR x.sender_user_id = %s)'
+
+
 def _direct_block(cur, chat, sender_id):
     """'by_sender' / 'by_peer' if a block stands between the two people of a direct chat, else None.
     Only application messages are held back: commits still pass, so neither side's group state forks."""
@@ -815,21 +819,15 @@ def post_application_message(user_id, chat_id):
         blocked = _direct_block(cur, chat, user_id)
         if blocked == 'by_sender':
             return _error('You blocked this person. Unblock them to send messages.', 403)
-        if _over_daily_storage(user_id, body['data']):  # before the block, so reaching it can't reveal one
+        if _over_daily_storage(user_id, body['data']):
             return _error(STORED_TOO_MUCH, 429)
-        if blocked == 'by_peer':
-            # Looks sent, so the block stays private (safety.py): a real id, or this person's messages would all share
-            # one and jump about in their own chat, and their chat list moves. Nothing they wrote is stored.
-            # ponytail: hidden in the app, not from someone calling this API by hand, who can see their message isn't
-            # listed; that would take storing it for them alone
-            cur.execute('UPDATE chats SET held_at = CURRENT_TIMESTAMP, held_sender_id = %s WHERE chat_id = %s', (user_id, chat_id))
-            cur.execute("SELECT nextval(pg_get_serial_sequence('mls_messages', 'id')) AS id")
-            return jsonify({'id': cur.fetchone()['id']})
         if user_id == chat['owner_id']:
             _owner_reached(cur, chat_id, body['epoch'])
-        cur.execute('''INSERT INTO mls_messages (chat_id, epoch, kind, data, sender_user_id, expires_at)
-                       VALUES (%s, %s, 'application', %s, %s, CURRENT_TIMESTAMP + make_interval(secs => %s))
-                       RETURNING id''', (chat_id, body['epoch'], body['data'], user_id, ttl))
+        cur.execute('''INSERT INTO mls_messages (chat_id, epoch, kind, data, sender_user_id, only_for_sender, expires_at)
+                       VALUES (%s, %s, 'application', %s, %s, %s, CURRENT_TIMESTAMP + make_interval(secs => %s))
+                       RETURNING id''',
+                    # Blocked by the other person: stored and answered as ever, but never shown to them (VISIBLE)
+                    (chat_id, body['epoch'], body['data'], user_id, blocked == 'by_peer', ttl))
         return jsonify({'id': cur.fetchone()['id']})
 
 
@@ -844,9 +842,10 @@ def delete_application_message(user_id, chat_id, message_id):
         chat = _member_chat(cur, chat_id, user_id)
         if not chat:
             return _error('Chat not found', 404)
-        cur.execute('SELECT kind, sender_user_id FROM mls_messages WHERE id = %s AND chat_id = %s', (message_id, chat_id))
+        cur.execute(f'SELECT x.kind, x.sender_user_id FROM mls_messages x WHERE x.id = %s AND x.chat_id = %s AND {VISIBLE}',
+                    (message_id, chat_id, user_id))
         row = cur.fetchone()
-        if not row:  # already gone, or held back by a block: the same answer, so asking can't reveal one
+        if not row:  # already gone: deleting twice is fine
             return jsonify({'success': True})
         if row['kind'] != 'application':
             return _error('Message not found', 404)
@@ -864,8 +863,9 @@ def list_messages(user_id, chat_id):
     with db() as cur:
         if not _member_chat(cur, chat_id, user_id):
             return _error('Chat not found', 404)
-        cur.execute('''SELECT id, epoch, kind, data, created_at FROM mls_messages
-                       WHERE chat_id = %s AND id > %s ORDER BY id LIMIT %s''', (chat_id, after, limit))
+        cur.execute(f'''SELECT x.id, x.epoch, x.kind, x.data, x.created_at FROM mls_messages x
+                        WHERE x.chat_id = %s AND x.id > %s AND {VISIBLE} ORDER BY x.id LIMIT %s''',
+                    (chat_id, after, user_id, limit))
         rows = cur.fetchall()
         cur.execute('SELECT user_id FROM e2ee_erasures WHERE chat_id = %s ORDER BY user_id', (chat_id,))
         erased = [row['user_id'] for row in cur.fetchall()]

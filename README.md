@@ -197,8 +197,11 @@ cannot set there but can elsewhere.
   in the chat saying so. What each device already had stays. Until the owner opens the chat it stays on hold, and
   repairing needs a device of theirs that was in it. An owner who does this can't be repaired around, only left. A
   device that had gone further than the owner's may have to leave and be invited again.
-- **Blocking is hidden in the app, not from the API.** Someone you blocked sees their messages as sent. Calling the
-  API by hand, they could notice that the server doesn't list them.
+- **Blocking**: someone you blocked can still write in your direct chat. The server stores those messages for them
+  alone and never delivers them, not even after you unblock them. Your friendship ends for both, as when you remove a
+  friend, so they can tell that much. Timers and "delete for everyone" sent while blocked never arrive either.
+- **A server that forgets a device** (or claims to) makes that browser start over, which erases its saved chats: their
+  keys belong to a chat state the server no longer has. The backup is the protection against that.
 - **Lost responses**: if the network drops the server's reply to a sent message, the message is delivered to
   everyone else but may be missing from the sender's own local history (the sender can't decrypt its own
   ciphertext). Group changes are protected against this case.

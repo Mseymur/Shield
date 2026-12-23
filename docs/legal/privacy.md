@@ -30,8 +30,8 @@ Shield is for people **18 and older**. We don't knowingly keep accounts of anyon
 | Chats you're in, your role, join requests | Delivering messages to members | The chat is deleted, or you leave or delete your account |
 | Friends: who you're friends with, and a proof only your devices can check | Direct chats | You remove the friend, block them, or delete your account |
 | Friend code: only its SHA-256 hash. The code itself never reaches the server | Letting a friend add you | 24 hours, or when used or revoked |
-| People you blocked | Blocking. The app doesn't tell them, though someone who contacts the server directly, without the app, could notice | You unblock them or delete your account |
-| When a blocked person last wrote in a direct chat, but never what they wrote | So their own chat list doesn't give the block away | The chat is deleted. Unblocking doesn't remove it |
+| People you blocked | Blocking. We don't tell them. They can see that you're no longer friends, as if you had removed them | You unblock them or delete your account |
+| Messages a blocked person sends in your direct chat, encrypted like any other, and that they were held back | So that what the server shows them doesn't give the block away. They're never delivered, even after you unblock them | They delete the message or their account, the message expires, or the chat is deleted |
 | Settings: auto-lock, "delete my account if I'm away", your pattern choice, last active day | Those features | You delete your account |
 | History backup, if you turn it on | Restoring your history on a new device | You delete it or your account |
 | Photos you send: encrypted on your device, so the server keeps only the encrypted file. It never has the key, and doesn't know the type, size in pixels or file name | Delivering them to the chat's devices | Every device in the chat has saved it, and 7 days at most. If photo storage is full, the oldest photos of whoever stores the most are deleted sooner |

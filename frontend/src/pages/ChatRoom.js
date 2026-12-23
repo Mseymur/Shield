@@ -717,6 +717,12 @@ const Room = ({ chatId }) => {
     }
     return (
       <>
+        {isE2ee && e2ee.status === 'unreadable' && (
+          <p className="room-legacy-note" role="status">
+            <strong>This version of Shield can’t open this chat.</strong> You can still read it. Update or reload Shield
+            to carry on. Don’t leave the chat: that deletes its messages here.
+          </p>
+        )}
         {isE2ee && e2ee.status === 'broken' && (
           <RepairNotice isOwner={isOwner} ownerName={ownerName} isBusy={isBusy} onRepair={handleRepair}
             onLeave={chat.kind === 'direct' ? undefined : () => setConfirming('leave')} />

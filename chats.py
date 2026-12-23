@@ -119,18 +119,19 @@ def list_chats(user_id):
         cur.execute(f'''
             SELECT {CHAT_COLUMNS},
                    (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.chat_id AND NOT m.deleted)
-                 + (SELECT COUNT(*) FROM mls_messages x WHERE x.chat_id = c.chat_id AND x.kind = 'application')
+                 + (SELECT COUNT(*) FROM mls_messages x WHERE x.chat_id = c.chat_id AND x.kind = 'application' AND {e2ee.VISIBLE})
                        AS message_count,
-                   (SELECT MAX(x.id) FROM mls_messages x WHERE x.chat_id = c.chat_id) AS last_message_id,
+                   (SELECT MAX(x.id) FROM mls_messages x WHERE x.chat_id = c.chat_id AND {e2ee.VISIBLE}) AS last_message_id,
                    GREATEST((SELECT MAX(m.timestamp::timestamp) FROM messages m WHERE m.chat_id = c.chat_id),
-                            (SELECT MAX(x.created_at) FROM mls_messages x WHERE x.chat_id = c.chat_id),
-                            -- messages a block held back (e2ee.py): the sender's own list moves as if they were sent
-                            CASE WHEN c.held_sender_id = %s THEN c.held_at END) AS last_activity
+                            (SELECT MAX(x.created_at) FROM mls_messages x WHERE x.chat_id = c.chat_id AND {e2ee.VISIBLE}
+                             -- someone the viewer blocked still refreshes their keys: that isn't activity
+                             AND (x.kind = 'application' OR NOT EXISTS (SELECT 1 FROM blocks b
+                                  WHERE b.blocker_id = %s AND b.blocked_id = x.sender_user_id)))) AS last_activity
             FROM chats c
             WHERE c.user1_id = %s OR c.user2_id = %s
                OR EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id = c.chat_id AND cm.user_id = %s)
             ORDER BY last_activity DESC NULLS LAST, c.created_at DESC
-        ''', (user_id, user_id, user_id, user_id))
+        ''', (user_id,) * 7)
         rows = cur.fetchall()
         chats = [chat_summary(row, user_id, count_members(cur, row), row['message_count'],
                               direct_peer(cur, row, user_id), row['last_message_id']) for row in rows]
@@ -173,10 +174,13 @@ def _parse_code(chat_code):
 def _chat_by_code(cur, chat_id, token, user_id):
     """The chat this code opens for this user, or None. If its owner blocked them, it's None like any wrong code,
     so the block is never revealed (safety.py)."""
-    cur.execute(f'''SELECT {CHAT_COLUMNS} FROM chats c WHERE c.chat_id = %s AND NOT EXISTS (
-                        SELECT 1 FROM blocks b WHERE b.blocker_id = c.user1_id AND b.blocked_id = %s)''',
-                (chat_id, user_id))
+    cur.execute(f'''SELECT {CHAT_COLUMNS}, EXISTS (
+                        SELECT 1 FROM blocks b WHERE b.blocker_id = c.user1_id AND b.blocked_id = %s) AS is_blocked
+                    FROM chats c WHERE c.chat_id = %s''', (user_id, chat_id))
     row = cur.fetchone()
+    # A member knows the current code (they're shown it), so refusing it would tell them
+    if row and row['is_blocked'] and not is_chat_member(cur, chat_id, user_id):
+        return None
     return row if row and token and secure_equals(row['join_token'] or '', token) else None
 
 

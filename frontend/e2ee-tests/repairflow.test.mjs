@@ -5,6 +5,8 @@ import { randomBytes } from 'node:crypto';
 import { after, before, test } from 'node:test';
 
 import { browser, DB, logIn, psql, secretOf, startServer, user } from './live.mjs';
+import { createApi } from '../src/e2ee/api.js';
+import { createE2EEClient } from '../src/e2ee/client.js';
 import * as mls from '../src/e2ee/mls.js';
 
 const NAME_CT = 'c3RhbmRzIGluIGZvciBhbiBlbmNyeXB0ZWQgbmFtZQ' + 'A'.repeat(20);
@@ -252,4 +254,72 @@ test('someone new joined while a device was on hold: it stays out until its pers
   const now = await alice.http(`/api/chats/${id}`).then((r) => r.json()); // removing someone made a new join code
   await join(bob, now.chat, [alice, mallory, dave]);
   assert.equal(await status(bob, id), 'joined');
+});
+
+test('a saved chat this version can’t open stays readable and untouched, and works again once a version can', { skip: !DB }, async () => {
+  const { alice, bob, id } = await chatOfThree('group', 'unread');
+  const saved = await bob.e2eeStore.getGroup(id);
+  const unknown = { ...saved, state: Uint8Array.of(9, 9, 9) }; // as another version of the app would leave it
+  await bob.e2eeStore.saveSync(id, unknown);
+  await alice.e2ee.send(id, 'sent meanwhile');
+  const { status: now, messages } = await bob.e2ee.sync(id);
+  assert.equal(now, 'unreadable');
+  assert.ok(messages.some((m) => m.body === 'before'));
+  await assert.rejects(bob.e2ee.send(id, 'no'));
+  await assert.rejects(bob.e2ee.repair(id));
+  assert.deepEqual(await bob.e2eeStore.getGroup(id), unknown);
+  await bob.e2eeStore.saveSync(id, saved);
+  assert.equal(await status(bob, id), 'joined');
+  assert.deepEqual((await texts(bob, id)).slice(-1), ['sent meanwhile']);
+});
+
+test('the server naming a chat this device already has erases nothing', { skip: !DB }, async () => {
+  const { alice, id } = await chatOfThree('group', 'again');
+  const saved = await alice.e2eeStore.getGroup(id);
+  await assert.rejects(alice.e2ee.createGroup(id));
+  assert.deepEqual(await alice.e2eeStore.getGroup(id), saved);
+  assert.ok((await alice.e2ee.storedMessages(id)).length);
+});
+
+test('one unreadable chat doesn’t stop the app from starting, pins or not', { skip: !DB }, async () => {
+  const { bob, id } = await chatOfThree('group', 'start');
+  await bob.e2eeStore.saveSync(id, { ...(await bob.e2eeStore.getGroup(id)), state: Uint8Array.of(9, 9, 9) });
+  await bob.e2eeStore.put('account-pins', null);
+  await bob.e2ee.init();
+  assert.equal(await status(bob, id), 'unreadable');
+});
+
+test('leaving while fresh keys are on their way leaves nothing behind', { skip: !DB }, async () => {
+  const { bob, id } = await chatOfThree('group', 'race');
+  let sent;
+  let answer;
+  const isSent = new Promise((resolve) => { sent = resolve; });
+  const answered = new Promise((resolve) => { answer = resolve; });
+  const slow = async (path, options) => {
+    const response = await bob.http(path, options);
+    if (String(path).endsWith('/commits')) { sent(); await answered; }
+    return response;
+  };
+  const e2ee = createE2EEClient({ api: createApi(slow), store: bob.e2eeStore, accountSecret: () => null });
+  await e2ee.init();
+  await bob.e2eeStore.saveSync(id, { ...(await bob.e2eeStore.getGroup(id)), lastSelfUpdate: null }); // due, as after joining
+  const syncing = e2ee.sync(id);
+  await isSent;
+  const leaving = e2ee.leave(id);
+  await new Promise((resolve) => { setTimeout(resolve, 200); });
+  answer();
+  await Promise.all([syncing.catch(() => {}), leaving]);
+  assert.equal(await bob.e2eeStore.getGroup(id) ?? null, null);
+});
+
+test('a replaced device that comes back names whoever is new in the chat', { skip: !DB }, async () => {
+  const { alice, bob, mallory, id } = await chatOfThree('group', 'named');
+  await bob.e2eeStore.saveSync(id, { ...(await bob.e2eeStore.getGroup(id)), removed: true });
+  const stranger = await user('named_stranger');
+  const forged = await forgedGroup('group', alice.userId, id, stranger, [bob, alice, mallory]);
+  const last = psql('SELECT max(id) FROM mls_messages');
+  psql(`INSERT INTO welcomes (chat_id, device_id, key_package_id, commit_id, data)
+        VALUES (${id}, ${forged.taken[0].deviceId}, ${forged.taken[0].keyPackageId}, ${last}, '${mls.toB64(forged.welcomeBytes)}')`);
+  const { messages } = await bob.e2ee.sync(id);
+  assert.ok(messages.some((m) => m.system && /added named_stranger/.test(m.body)), JSON.stringify(messages.map((m) => m.body)));
 });

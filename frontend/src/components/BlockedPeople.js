@@ -38,7 +38,8 @@ const BlockedPeople = () => {
     <section className="panel" aria-labelledby="blocked-title">
       <h2 id="blocked-title" className="panel-title">Blocked people</h2>
       <p className="account-muted">
-        People you block can’t join chats you own or send you join requests. They aren’t told.
+        People you block can’t join chats you own or send you join requests. What they write to you directly never
+        arrives, not even if you unblock them later. They aren’t told.
       </p>
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
       {blocks?.length === 0 && <p className="account-muted">You haven’t blocked anyone.</p>}

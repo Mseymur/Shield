@@ -63,7 +63,8 @@ function useGroupMembers(client, chatId) {
   return users;
 }
 
-const BLOCK_EFFECT = 'They won’t be able to join chats you own or send you join requests. They won’t be told.';
+const BLOCK_EFFECT = 'They won’t be able to join chats you own or send you join requests. What they write to you directly never '
+  + 'arrives, not even if you unblock them later. They won’t be told.';
 
 // Block someone, after a confirmation. For the chat's owner it's "Remove and block": once the block is saved,
 // onBlocked hands over to the existing remove flow, which confirms and removes them.
