@@ -69,7 +69,9 @@ END $$;
 ```
 
 Devices signed in after the backup enrol again by themselves and keep their messages. A chat whose members changed
-after the backup may stop until its owner uses "Repair chat". Chats started after it can still be read, not written in.
+after the backup may stop until its owner uses "Repair chat". Chats started after it are
+gone from the server, so no screen lists them. Their messages stay stored on the devices, and people have to start those
+chats again.
 
 ## 6. Notes and limits
 

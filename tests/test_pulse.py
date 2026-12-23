@@ -1,5 +1,6 @@
 """The app loads something only when its mark here changed: a mark must move with everything its screen shows, and stay
 still for what this viewer may not know."""
+import pulse as pulse_module
 from conftest import sql
 from test_contacts import befriend, direct_message
 from test_contacts import user_id as id_of
@@ -122,3 +123,11 @@ def test_members_of_a_community_notice_the_owners_new_device_asking_to_join():
     sql('''INSERT INTO join_requests (chat_id, device_id) SELECT %s, id FROM devices WHERE user_id = %s LIMIT 1''',
         (chat['id'], id_of(alice)))
     assert changed(before, pulse(bob, chat)) == {'room'}
+
+
+def test_one_account_cannot_hammer_the_question_and_others_are_not_affected(monkeypatch):
+    monkeypatch.setattr(pulse_module, 'MAX_PER_MINUTE', 3)
+    alice, _ = register('alice')
+    bob, _ = register('bob')
+    assert [alice.get('/api/pulse').status_code for _ in range(4)] == [200, 200, 200, 429]
+    assert bob.get('/api/pulse').status_code == 200

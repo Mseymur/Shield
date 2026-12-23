@@ -12,9 +12,10 @@ from flask import Blueprint, jsonify, request
 
 from db import db
 from e2ee import VISIBLE, _member_chat
-from security import require_login
+from security import is_rate_limited, require_login, too_many_requests
 
 bp = Blueprint('pulse', __name__)
+MAX_PER_MINUTE = 240  # an app asks at most about 12 times a minute, so this leaves room for many open tabs and devices
 
 NEWEST = f'(SELECT MAX(x.id) FROM mls_messages x WHERE x.chat_id = c.chat_id AND {VISIBLE})'
 NOT_BLOCKED = 'NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = %(me)s AND b.blocked_id = d.user_id)'
@@ -70,6 +71,8 @@ ROOM = f'''
 @bp.route('/api/pulse', methods=['GET'])
 @require_login
 def pulse(user_id):
+    if is_rate_limited(f'pulse-user:{user_id}', MAX_PER_MINUTE, 60):
+        return too_many_requests()
     device_id, chat_id = request.args.get('device', 0, type=int), request.args.get('chat', 0, type=int)
     with db() as cur:
         marks = {'list': _list_mark(cur, user_id, device_id)}
