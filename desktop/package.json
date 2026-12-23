@@ -14,7 +14,7 @@
     "dist": "node scripts/prepare.mjs && electron-builder --publish never"
   },
   "devDependencies": {
-    "electron": "44.9.3",
+    "electron": "44.13.3",
     "electron-builder": "26.18.0",
     "playwright-core": "1.64.1"
   },
@@ -31,6 +31,7 @@
       "settings.js",
       "updates.js",
       "keychain.js",
+      "handover.js",
       "preload.js",
       "build-config.json",
       "web/**/*"

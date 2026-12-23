@@ -1,6 +1,6 @@
 # Shield Privacy Policy
 
-Last updated: 23 December 2026 (encryption on your device, photos, blocking)
+Last updated: 23 December 2026 (encryption on your device, photos, blocking, notifications)
 
 This policy describes what Shield's server actually stores and sees, as the code works today, for the Shield web app at the address this instance is served from and the desktop apps. Shield is run anonymously ("we"): no company, no office address.
 
@@ -57,7 +57,7 @@ Your full IP address reaches the server, as with any website. Shield doesn't kee
 
 Shield sets one cookie: a signed session cookie that keeps you signed in. It is strictly necessary. It is HttpOnly and secure, expires after 30 idle minutes, and holds your user id, username and a session id, plus, briefly, an id for a pending sign-up or passkey check.
 
-Your browser (or the desktop app) also stores, on your device only: your encryption keys and message history, a few display settings, and the time of your last activity (for auto-lock). Shield encrypts the keys and history with a key that only your password opens. Some details stay readable: chat and message numbers, the account numbers of people in your chats, which chats you pinned, setting names, display settings and the activity time. This protects copied files and a locked Shield. It doesn't protect you from someone using your device while Shield is open and unlocked, or from someone who knows your password.
+Your browser (or the desktop app) also stores, on your device only: your encryption keys and message history, a few display settings, whether you want notifications, and the time of your last activity (for auto-lock). Shield encrypts the keys and history with a key that only your password opens. Some details stay readable: chat and message numbers, the account numbers of people in your chats, which chats you pinned, setting names, display settings and the activity time. This protects copied files and a locked Shield. It doesn't protect you from someone using your device while Shield is open and unlocked, or from someone who knows your password.
 
 We use no analytics, advertising or tracking. The web app loads its scripts and fonts only from Shield's own server, and its security policy blocks connections to anywhere else.
 

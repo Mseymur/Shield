@@ -19,6 +19,8 @@ import BackupPanel from '../components/BackupPanel';
 import DeleteAccount from '../components/DeleteAccount';
 import UnlockSettings from '../components/UnlockSettings';
 import PasswordUnlock from '../components/PasswordUnlock';
+import BrowserStep from '../components/BrowserStep';
+import NotificationsPanel from '../components/NotificationsPanel';
 
 const MIN_PASSWORD_LENGTH = 8;
 // The Account hub's rows. Each opens one panel on its own page; the label is the panel's own title.
@@ -28,6 +30,7 @@ const SECTIONS = [
   { id: 'account', group: 'Profile', title: 'Account', icon: 'user' },
   { id: 'pattern', group: 'Profile', title: 'Your pattern', icon: 'user-friends' },
   { id: 'appearance', group: 'Profile', title: 'Appearance', icon: 'eye' },
+  { id: 'notifications', group: 'Profile', title: 'Notifications', icon: 'bell' },
   { id: 'unlock', group: 'Sign-in and devices', title: 'Lock', icon: 'lock', when: ({ localMode }) => !!localMode },
   { id: 'password', group: 'Sign-in and devices', title: 'Password', icon: 'key' },
   { id: 'twofa', group: 'Sign-in and devices', title: 'Two-factor sign-in', icon: 'mobile-alt', value: 'On' },
@@ -333,6 +336,8 @@ const Profile = () => {
           <AppearancePanel />
           </>
         );
+      case 'notifications':
+        return <NotificationsPanel />;
       case 'unlock':
         return (
           <>
@@ -459,6 +464,7 @@ const Profile = () => {
                   <FontAwesomeIcon icon="key" aria-hidden="true" /> {adding === SECURITY_KEY ? 'Insert or tap your key…' : 'Add a security key'}
                 </button>
               </div>
+              {adding && <BrowserStep />}
               <p id="security-key-help" className="form-text">
                 A security key is a USB or NFC key such as a YubiKey. It needs to support FIDO2 and have a PIN set, which
                 you enter each time you sign in. Older U2F-only keys won’t work.

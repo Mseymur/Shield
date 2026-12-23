@@ -16,11 +16,13 @@ updates:
       interval: weekly
     open-pull-requests-limit: 0
     ignore:
-      # Pinned and patched (frontend/patches/ts-mls+1.6.4.patch). Upgrade by hand, with a fresh review
-      # of docs/security/ts-mls-review.md and of the internals mirrored in frontend/src/e2ee/mls.js.
+      # Pinned. Upgrade by hand, with a fresh review of docs/security/ts-mls-review.md and of
+      # frontend/src/e2ee/mls.js.
       - dependency-name: ts-mls
-      # ts-mls 1.6.4 requires exactly this version as a peer, so it moves only together with ts-mls
+      # ts-mls 2.0.0 requires exactly these versions as peers, so they move only together with ts-mls
+      - dependency-name: '@noble/ciphers'
       - dependency-name: '@noble/curves'
+      - dependency-name: '@noble/hashes'
 
   - package-ecosystem: npm
     directory: /desktop

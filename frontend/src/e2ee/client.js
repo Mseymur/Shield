@@ -4,7 +4,7 @@ import {
   decodePrivateKeyPackage, deserializeState, encodeApprovals, encodePrivateKeyPackage, encryptPayload, epochOf,
   fromB64, groupInfoFor, joinExternal, joinFromWelcome, kindOf, parseGroupId, lifetimeAllowed, makeClientConfig, members, membershipChanges, newKeyPackage,
   newRemovalVote, newSignatureKeyPair, processIncoming, removalVotePasses, removeByVote, removeLeaves, signRemovalVote, voteMemberSet, replaceDevices, safetyNumber as computeSafetyNumber, selfUpdate,
-  serializeState, signApproval, toB64,
+  serializeState, signApproval, toB64, upgradeState,
 } from './mls.js';
 import { decryptName, isNameKey } from './chatName.js';
 import { DEVICE_LIMIT, SERVER_KEY_CHANGED, VOTE_ENDED } from './codes.js';
@@ -31,6 +31,7 @@ const UPKEEP_INTERVAL_MS = 30 * 1000;
 const FORBIDDEN = 403;
 const VOTE_MS = 7 * 24 * 60 * 60 * 1000; // a removal vote lasts a week at most
 const MAX_USED_VOTES = 50;
+const MAX_UNANSWERED = 3; // commits of one epoch whose reply never came; more only if the server keeps failing
 const SELF_JOIN_RETRY_MS = 30 * 1000; // a device that can't self-join (no fresh GroupInfo, or a newcomer) waits
 const ACCOUNT_KEY_B64_LENGTH = 44; // an Ed25519 public key
 
@@ -52,6 +53,14 @@ function makeLocks() {
 // replacement seen under the same mark means someone else put a device in as this person (re-audit N1).
 // accountSecret: the person's opened account key right after a password sign-in (accountSignIn.js), or null. This
 // device signs itself with it once, so members can tell it from a device the server made up (account-keys.md).
+// Our commits for this epoch that the server never answered, newest first: any of them may still land
+function unanswered(group, epoch) {
+  const pending = group.pendingCommit;
+  if (!pending || pending.fromEpoch !== epoch) return [];
+  const { earlier = [], ...last } = pending;
+  return [last, ...earlier];
+}
+
 export function createE2EEClient({ api, store, locks = makeLocks(), signInMark = () => null, accountSecret = () => null }) {
   let device;
   let config;
@@ -109,6 +118,25 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     const added = valid.filter(([userId]) => !known[userId]);
     if (added.length) await store.put(PINS, { ...known, ...Object.fromEntries(added) });
     return valid.filter(([userId, key]) => known[userId] && known[userId] !== key).map(([userId]) => Number(userId));
+  }
+
+  // Chats saved before ts-mls 2: converted here, before anything opens them. At every start, not once: another tab still
+  // running the old version can save the old format again. lastSelfUpdate: the key refresh now due also republishes the
+  // group info, whose format changed too. A state nothing reads stays as it is, for sync to report.
+  const converted = (bytes) => upgradeState(bytes, config);
+  async function upgradeSavedStates() {
+    for (const chatId of await store.listGroupIds()) {
+      await withChat(chatId, async () => {
+        const group = await store.getGroup(chatId);
+        if (!group?.state) return;
+        const state = await converted(group.state);
+        if (state === group.state) return; // saved by this version, and then so was its pending commit
+        // One that can't be read is no use; the chat itself still is
+        const pendingState = group.pendingCommit && await upgradeState(group.pendingCommit.state).catch(() => null);
+        const pending = pendingState ? { ...group.pendingCommit, state: pendingState } : null;
+        await store.saveSync(chatId, { ...group, state, pendingCommit: pending, lastSelfUpdate: null });
+      }).catch((error) => console.warn('Saved chat not converted:', error.message));
+    }
   }
 
   async function pinFromLocalTrees() {
@@ -187,6 +215,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
     if (!device) await registerDevice();
     const justSigned = await signWithAccountKey(); // before new key packages, so they carry the account signature
     locked = !device.accountSig; // members refuse a device its account didn't sign: it waits for the password
+    await upgradeSavedStates();
     if (!(await store.get(PINS))) await pinFromLocalTrees(); // once: after that every accepted tree pins as it comes
     try {
       await replenishKeyPackages(justSigned);
@@ -527,14 +556,10 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
         }
         let result;
         try {
-          result = await processIncoming(state, fromB64(message.data), currentPins);
-          // A vote decides one removal: the same signatures again (the person re-added since) are refused
-          if (result.kind === 'commit' && result.vote && (group.usedVotes ?? []).includes(result.vote)) {
-            throw new Error('This removal vote was already used');
-          }
+          result = await processIncoming(state, fromB64(message.data), currentPins, group.usedVotes);
         } catch (error) {
-          const pending = group.pendingCommit;
-          if (message.kind === 'commit' && pending && pending.fromEpoch === epochOf(state) && pending.commit === message.data) {
+          const pending = message.kind === 'commit' && unanswered(group, epochOf(state)).find((own) => own.commit === message.data);
+          if (pending) {
             // Our own commit, byte for byte, whose response was lost: adopt the state we built for it. Anyone
             // else's commit we can't apply is a real failure, never silently replaced by ours (review H2)
             const adopted = deserializeState(pending.state, config);
@@ -913,10 +938,14 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
         assertAccountKeys(result.state, await pins());
         // Persist before sending: if the response is lost after the server stored the commit, the next sync
         // recognises our own commit by its exact bytes and adopts this state instead of breaking the chat. The
-        // current state is kept as the stored bytes, never re-serialized from memory (review H2).
+        // current state moves past the key this commit is encrypted with, before anything is sent: whatever happens
+        // next, no other commit uses it.
         const commit = toB64(result.commitBytes);
+        const kept = { ...group, state: serializeState(result.stateIfRefused) };
+        const earlier = unanswered(group, epochOf(state)).slice(0, MAX_UNANSWERED - 1);
+        const [last, ...older] = earlier;
         await store.saveSync(chatId, {
-          ...group, pendingCommit: { fromEpoch: epochOf(state), commit, state: serializeState(result.state) },
+          ...kept, pendingCommit: { fromEpoch: epochOf(state), commit, state: serializeState(result.state), earlier },
         });
         try {
           const { id } = await api.postCommit(chatId, { epoch: epochOf(state), commit, ...body });
@@ -931,7 +960,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
           return id;
         } catch (error) {
           const definitelyRejected = error.status && error.status < SERVER_ERROR;
-          if (definitelyRejected) await store.saveSync(chatId, { ...group, pendingCommit: null });
+          if (definitelyRejected) await store.saveSync(chatId, { ...kept, pendingCommit: last ? { ...last, earlier: older } : null });
           if (error.status !== STALE_EPOCH || attempt === 1) throw error;
         }
       }

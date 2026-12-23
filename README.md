@@ -8,11 +8,9 @@ frontend on a Flask + PostgreSQL backend.
 **New chats are end-to-end encrypted.** Group keys exist only on members' devices. The server stores and
 relays ciphertext it cannot decrypt.
 
-- **Protocol**: MLS (RFC 9420), via [`ts-mls`](https://github.com/LukaJCB/ts-mls) 1.6.4, cipher suite
-  `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`. The version is pinned exactly, plus
-  `frontend/patches/ts-mls+1.6.4.patch`, which `patch-package` applies on every install. Re-check both before
-  upgrading: `frontend/src/e2ee/mls.js` mirrors a few lines of ts-mls internals to recover each message's
-  authenticated sender, and adds checks the library skips (see `docs/security/ts-mls-review.md`).
+- **Protocol**: MLS (RFC 9420), via [`ts-mls`](https://github.com/LukaJCB/ts-mls) 2.0.0, cipher suite
+  `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`. The version is pinned exactly. `frontend/src/e2ee/mls.js` adds
+  Shield's own checks on top; re-check both before upgrading (see `docs/security/ts-mls-review.md`).
 - **Joining needs a member's approval**: an invite code only queues a request. A member's device must add
   the newcomer, so the server alone can never put anyone into a group.
 - **Two kinds of chat**, fixed at creation. In a **group**, someone new joins only after every member approves:
@@ -51,6 +49,9 @@ relays ciphertext it cannot decrypt.
 - **Scam cautions**: incoming messages asking for codes, passwords, keys, gift cards or crypto, or claiming to
   be Shield, get a warning. The check runs on decrypted text in the browser; nothing is sent anywhere.
 
+- **Notifications** (off until turned on, per device) say "New message", never who or what. The device looks for
+  messages itself while Shield is open in the background, so no push service learns when someone gets one; with Shield
+  closed or locked there are none.
 - **Chat names are end-to-end encrypted**: the creator's device encrypts the name (AES-256-GCM) under a random
   per-chat key. The key travels in the join code after a dot (`12-AbCdEf….<key>`), and the app sends the server
   only the part before it; members' new devices receive the key inside the encrypted group. Every device checks
@@ -75,7 +76,8 @@ the server refuses new messages and new members for them, and every new chat is 
 - Passwords: scrypt (Werkzeug default; older PBKDF2 hashes still verify).
 - TOTP 2FA (RFC 6238): mandatory, single-use codes, secrets encrypted at rest.
 - Sessions: recorded server-side, so logout, password changes and device revocation revoke them for real
-  (a copied cookie stops working). 30 idle minutes, 30 days maximum. Logout is POST-only.
+  (a copied cookie stops working). They end 30 minutes after Shield last asked the server something (an open chat list
+  or notifications keep asking), and after 30 days at most; auto-lock is what counts from the last input. Logout is POST-only.
 - Login: per-account failure counting starts only once the password is correct (no lockout by strangers; the
   2FA code still can't be brute-forced), and unknown usernames take the same time as real ones.
 - Usernames are unique regardless of case.
@@ -83,7 +85,8 @@ the server refuses new messages and new members for them, and every new chat is 
   why ("You signed in on another device"). Its encryption keys stay, so switching back needs no approval.
 - Passkeys and security keys: platform passkeys (Touch ID, Face ID, Windows Hello) or a USB/NFC FIDO2 security
   key with a PIN ("Add a security key"). Both are phishing-resistant and need the device's own check (biometric
-  or PIN).
+  or PIN). The desktop app uses the same ones: the key signs on the website's `/app-link` page in your browser, and
+  the answer goes back to the app on the same computer (`desktop/handover.js`).
 - Transparency: `GET /api/account/stored` returns every row tied to your account as stored, with secrets reduced
   to what they are (hash algorithm, "2FA enabled", key fingerprints; never session ids or full keys).
 - Identicons: each person picks one of six dot patterns generated from their account id (`POST

@@ -1,10 +1,10 @@
-// ts-mls decoder strictness (reported privately as GHSA-27f2-8h9p-hrpr; patched in patches/ts-mls+1.6.4.patch)
+// ts-mls decoder strictness (reported as GHSA-27f2-8h9p-hrpr, fixed in 2.0.0)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { decodeOptional } from 'ts-mls/codec/optional.js';
-import { decodeVarLenData } from 'ts-mls/codec/variableLength.js';
-import { decodeUint8 } from 'ts-mls/codec/number.js';
+import { optionalDecoder as decodeOptional } from '../node_modules/ts-mls/dist/src/codec/optional.js';
+import { varLenDataDecoder as decodeVarLenData } from '../node_modules/ts-mls/dist/src/codec/variableLength.js';
+import { uint8Decoder as decodeUint8 } from '../node_modules/ts-mls/dist/src/codec/number.js';
 
 test('a length on more bytes than it needs is malformed (RFC 9420 §2.1.2), so one message has one encoding', () => {
   assert.deepEqual([...decodeVarLenData(Uint8Array.of(0x01, 0xaa), 0)[0]], [0xaa]);

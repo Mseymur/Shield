@@ -4,6 +4,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import Logo from '../components/Logo';
+import BrowserStep from '../components/BrowserStep';
 import CodeField, { CODE_LENGTH } from '../components/CodeField';
 import { apiFetch, NETWORK_ERROR } from '../api';
 import { passkeysAvailable, signInWithPasskey } from '../passkeys';
@@ -21,6 +22,7 @@ const Login = () => {
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isAskingKey, setIsAskingKey] = useState(false);
   const { login, isAuthenticated, signedOutReason } = useAuth();
   const { showSuccess } = useNotification();
   const navigate = useNavigate();
@@ -111,8 +113,10 @@ const Login = () => {
     if (isLoading) return;
     setFormError('');
     setIsLoading(true);
+    setIsAskingKey(true);
     const result = await signInWithPasskey();
     setIsLoading(false);
+    setIsAskingKey(false);
     if (result.ok) {
       showSuccess('Signed in');
       login({ username: result.data.username, user_id: result.data.user_id });
@@ -210,12 +214,13 @@ const Login = () => {
             {fieldErrors.password && <p id="password-error" className="form-error">{fieldErrors.password}</p>}
           </div>
 
-          <button type="submit" className="btn btn-primary btn-block btn-lg">Continue</button>
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={isLoading}>Continue</button>
           {passkeysAvailable() && (
             <button type="button" className="btn btn-secondary btn-block btn-lg" onClick={handlePasskey} disabled={isLoading}>
               <FontAwesomeIcon icon="key" aria-hidden="true" /> Sign in with a passkey or security key
             </button>
           )}
+          {isAskingKey && <BrowserStep />}
         </form>
       ) : (
         <form key="code" className="form" onSubmit={handleSubmitCode} noValidate>

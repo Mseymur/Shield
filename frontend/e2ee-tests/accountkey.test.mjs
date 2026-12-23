@@ -64,11 +64,12 @@ test('a server can’t ask for so much work that a phone freezes', async () => {
 });
 
 test('credentials: only an account-signed device passes; unsigned, wrong or partial never does', async () => {
+  const { defaultCredentialTypes } = await import('ts-mls');
   const { makeServer, makeDevice } = await import('./fixtures.mjs');
   const { verifyCredential, encodeIdentity, toB64 } = await import('../src/e2ee/mls.js');
   const server = await makeServer();
   const dev = await makeDevice(server, 7, 'alice', 31, { account: null });
-  const credential = (extra) => ({ credentialType: 'basic', identity: encodeIdentity({ ...dev.identity, ...extra }) });
+  const credential = (extra) => ({ credentialType: defaultCredentialTypes.basic, identity: encodeIdentity({ ...dev.identity, ...extra }) });
   const key = newAccountKey();
   const sig = signDevice(key.secretKey, 7, 31, toB64(dev.sig.publicKey));
   const accountKey = toB64(key.publicKey);

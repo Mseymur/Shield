@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { signKeyPackage } from 'ts-mls/keyPackage.js';
-import { signLeafNodeKeyPackage } from 'ts-mls/leafNode.js';
+import { defaultCredentialTypes, defaultProposalTypes } from 'ts-mls';
+
+import { signKeyPackage, signLeafNodeKeyPackage } from './internals.mjs';
 
 import {
   addMembers, approvedByEveryone, decodeKeyPackage, deserializeState, encodeApprovals, encodeIdentity, encryptPayload,
   epochOf, getSuite, members, membershipChanges, processIncoming, removeLeaves, replaceDevices, selfUpdate,
-  serializeState, signApproval, toB64,
+  serializeState, signApproval, toB64, commitPolicy,
 } from '../src/e2ee/mls.js';
 import { groupOfThree, join, makeDevice, wire } from './fixtures.mjs';
 
@@ -29,7 +30,7 @@ test('H1: no ratchet secret is kept for skipped messages (forward secrecy)', asy
   const later = await encryptPayload(a, { t: 'text', body: 'read' });
   const got = await processIncoming(bobState, wire(later.bytes));
   assert.equal(got.payload.body, 'read');
-  assert.deepEqual(got.state.secretTree[0].application.unusedGenerations, {});
+  assert.deepEqual(got.state.secretTree.leafNodes[0].application.unusedGenerations, {});
 });
 
 test('L2: only the previous epoch’s receive keys are kept', async () => {
@@ -46,6 +47,20 @@ test('H2: building a commit never damages the state it was built from', async ()
   const winner = await selfUpdate(aliceState);
   const followed = await processIncoming(fresh(loaded, bob), wire(winner.commitBytes));
   assert.equal(epochOf(followed.state), epochOf(winner.state));
+});
+
+test('a refused commit’s encryption key is never used again: the next one is sent from the state after it', async () => {
+  const { alice, bob, aliceState, bobState } = await groupOfThree();
+  const mine = (state) => state.secretTree.leafNodes[state.privatePath.leafIndex * 2]?.handshake.generation ?? 0;
+  const refused = await selfUpdate(bobState);
+  const kept = fresh(refused.stateIfRefused, bob);
+  assert.equal(epochOf(kept), epochOf(bobState));
+  assert.equal(mine(kept), mine(bobState) + 1);
+  const retried = await selfUpdate(kept);
+  assert.equal(epochOf((await processIncoming(fresh(aliceState, alice), wire(retried.commitBytes))).state), epochOf(retried.state));
+  // Someone else's commit for that epoch is still followed from it
+  const winner = await selfUpdate(aliceState);
+  assert.equal(epochOf((await processIncoming(fresh(refused.stateIfRefused, bob), wire(winner.commitBytes))).state), epochOf(winner.state));
 });
 
 test('H3: a second leaf with an existing device id is refused, and every new device shows up', async () => {
@@ -113,14 +128,14 @@ test('L1: an approval covers the identity, so the same keys under another name a
   const suite = await getSuite();
   const { signature: _leafSig, ...leafTbs } = daveKp.publicPackage.leafNode;
   const leafNode = await signLeafNodeKeyPackage(
-    { ...leafTbs, credential: { credentialType: 'basic', identity: encodeIdentity(eve.identity) } }, dave.sig.signKey, suite.signature);
+    { ...leafTbs, credential: { credentialType: defaultCredentialTypes.basic, identity: encodeIdentity(eve.identity) } }, dave.sig.signKey, suite.signature);
   const { signature: _kpSig, ...kpTbs } = daveKp.publicPackage;
   const swapped = await signKeyPackage({ ...kpTbs, leafNode }, dave.sig.signKey, suite.signature);
   assert.equal(approvedByEveryone(aliceState, swapped, approvals), false);
 });
 
 test('L3: a key package valid for longer than 90 days is refused', async () => {
-  const { server, aliceState, bobState } = await groupOfThree('community');
+  const { server, alice, aliceState, bobState } = await groupOfThree('community');
   const dave = await makeDevice(server, 4, 'dave', 44);
   const suite = await getSuite();
   const daveKp = await dave.keyPackage();
@@ -130,8 +145,17 @@ test('L3: a key package valid for longer than 90 days is refused', async () => {
     { ...leafTbs, lifetime: { notBefore: now - 10n, notAfter: now + 100n * 365n * 86400n } }, dave.sig.signKey, suite.signature);
   const { signature: _kpSig, ...kpTbs } = daveKp.publicPackage;
   const longLived = await signKeyPackage({ ...kpTbs, leafNode }, dave.sig.signKey, suite.signature);
-  const add = await addMembers(aliceState, [longLived]);
-  await assert.rejects(processIncoming(bobState, wire(add.commitBytes)), /policy/);
+  await assert.rejects(addMembers(aliceState, [longLived]), /maximum total lifetime/);
+  // A modified client that commits it anyway is refused by everyone else
+  const lax = { ...alice.config, lifetimeConfig: { ...alice.config.lifetimeConfig, maximumTotalLifetime: 2n ** 62n } };
+  const add = await addMembers({ ...aliceState, clientConfig: lax }, [longLived]);
+  await assert.rejects(processIncoming(bobState, wire(add.commitBytes)), /maximum total lifetime/);
+  // Shield's own policy refuses it too, without ts-mls's check in front of it
+  const ask = (keyPackage) => commitPolicy(bobState, 1, 'community')({
+    kind: 'commit', senderLeafIndex: 0, proposals: [{ proposal: { proposalType: defaultProposalTypes.add, add: { keyPackage } } }],
+  });
+  assert.equal(ask(longLived), 'reject');
+  assert.equal(ask(daveKp.publicPackage), 'accept');
 });
 
 test('one device per person: a member adding Carol’s new device may remove her old one in the same commit, and nothing else', async () => {

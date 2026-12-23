@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Chats saved by ts-mls 1.6.4 for two made-up people (oldstates.test.mjs): the keys protect nothing"
+paths = ['''^frontend/e2ee-tests/ts-mls-1-states\.json$''']

@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { signKeyPackage } from 'ts-mls/keyPackage.js';
-import { signLeafNodeKeyPackage } from 'ts-mls/leafNode.js';
+import { createCommit, defaultCredentialTypes, encode, mlsMessageEncoder, nodeTypes } from 'ts-mls';
+
+import { signKeyPackage, signLeafNodeKeyPackage, validateRatchetTree } from './internals.mjs';
 
 import {
   addMembers, approvedByEveryone, certificateMessage, createChatGroup, decodeKeyPackage, encodeApprovals, signApproval, deserializeState, encryptPayload, epochOf,
-  getSuite, joinFromWelcome, makeClientConfig, members, newKeyPackage, newSignatureKeyPair, processIncoming,
+  encodeIdentity, getSuite, joinFromWelcome, makeClientConfig, members, newKeyPackage, newSignatureKeyPair, processIncoming,
   removeLeaves, selfUpdate, serializeState, toB64, fromB64,
 } from '../src/e2ee/mls.js';
 
@@ -94,6 +95,21 @@ test('#1 a new member can join after a removal in a five-device group (unmerged 
   assert.equal((await processIncoming(grace, wire(sent.bytes))).payload.body, 'welcome grace');
 });
 
+test('#1 a tree listing an unmerged leaf that is blank, or not below that node, is refused', async () => {
+  const { alice, aliceState } = await groupOfThree();
+  const { ratchetTree, groupContext } = (await removeLeaves(aliceState, [1])).state; // leaf 1 (node 2) is now blank
+  const suite = await getSuite();
+  const check = async (unmergedLeaves) => {
+    const parent = { hpkePublicKey: new Uint8Array(32).fill(7), parentHash: new Uint8Array(), unmergedLeaves };
+    const tree = ratchetTree.with(1, { nodeType: nodeTypes.parent, parent }); // node 1 sits above leaves 0 and 1
+    const { lifetimeConfig, authService } = alice.config;
+    return (await validateRatchetTree(tree, groupContext, lifetimeConfig, authService, groupContext.treeHash, suite))?.message;
+  };
+  assert.match(await check([1]), /non-blank descendant/);
+  assert.match(await check([2]), /non-blank descendant/);
+  assert.doesNotMatch(await check([0]), /descendant/); // a real leaf below it passes this check (the tree hash still differs)
+});
+
 test('#2 a key package that reuses a member key is refused by the adder and by receivers', async () => {
   const { server, aliceState, bobState } = await groupOfThree();
   const mallory = await makeDevice(server, 9, 'mallory', 99);
@@ -106,6 +122,41 @@ test('#2 a key package that reuses a member key is refused by the adder and by r
   delete kpTbs.signature;
   const evil = await signKeyPackage(kpTbs, mallory.sig.signKey, suite.signature);
   await assert.rejects(addMembers(aliceState, [evil]), /not unique/);
+  // Shield's own check, for a group that already holds a repeated key (ts-mls compares only what a commit adds)
+  const [carolLeaf, bobLeaf] = [aliceState.ratchetTree[4], aliceState.ratchetTree[2].leaf];
+  const repeated = { ...carolLeaf, leaf: { ...carolLeaf.leaf, signaturePublicKey: bobLeaf.signaturePublicKey } };
+  const tampered = { ...aliceState, ratchetTree: aliceState.ratchetTree.with(4, repeated) };
+  await assert.rejects(addMembers(tampered, [honest]), /Group keys are not unique/);
+});
+
+test('#4 a key refresh can’t turn a member’s leaf into someone else, or another device of theirs', async () => {
+  const { server, bob, aliceState, bobState } = await groupOfThree();
+  // What a modified client could send: its own commit, its leaf now carrying another (genuine) certificate
+  const refreshAs = async (device) => {
+    const { commit } = await createCommit({
+      context: { cipherSuite: await getSuite(), authService: bob.config.authService, clientConfig: bob.config },
+      state: bobState,
+      leafNodePatch: {
+        credential: { credentialType: defaultCredentialTypes.basic, identity: encodeIdentity(device.identity) },
+        signatureKeyPair: device.sig,
+      },
+    });
+    return wire(encode(mlsMessageEncoder, commit));
+  };
+  const mallory = await makeDevice(server, 9, 'mallory', 99);
+  const secondBob = await makeDevice(server, 2, 'bob', 23);
+  await assert.rejects(refreshAs(mallory).then((bytes) => processIncoming(aliceState, bytes)), /same person/);
+  await assert.rejects(processIncoming(aliceState, await refreshAs(secondBob)), /changed the sender identity/);
+  assert.equal((await processIncoming(aliceState, await refreshAs(bob))).committer.deviceId, 22);
+});
+
+test('a message under another MLS version is refused', async () => {
+  const { aliceState, bobState } = await groupOfThree();
+  const { bytes } = await encryptPayload(aliceState, { t: 'text', body: 'hi' });
+  const other = Uint8Array.from(wire(bytes));
+  other.set([0xbe, 0xef]); // the version comes first and isn't signed, so a server could change it
+  await assert.rejects(processIncoming(bobState, other), /Unexpected/);
+  assert.equal((await processIncoming(bobState, wire(bytes))).payload.body, 'hi');
 });
 
 test('#5 #6 the owner and chat are bound into the signed group id', async () => {
@@ -160,7 +211,7 @@ test('#10 #11 key packages expire and message sizes are bucketed', async () => {
 });
 
 
-test('M6 after 60 quiet days, newcomers can join only if members refreshed their keys', async () => {
+test('M6 after 60 quiet days, newcomers can join, whether or not members refreshed their keys', async () => {
   const realNow = Date.now;
   const DAY = 86400 * 1000;
   try {
@@ -174,8 +225,7 @@ test('M6 after 60 quiet days, newcomers can join only if members refreshed their
       const daveKp = await dave.keyPackage();
       const added = await addMembers(state, [daveKp.publicPackage]); // add-only: alice's leaf is not refreshed
       const join = joinFromWelcome(wire(added.welcomeBytes), daveKp.publicPackage, daveKp.privatePackage, dave.config, 7);
-      if (refresh) await join;
-      else await assert.rejects(join, /Lifetime/);
+      assert.equal((await join).ownerId, OWNER);
       Date.now = realNow;
     }
   } finally {

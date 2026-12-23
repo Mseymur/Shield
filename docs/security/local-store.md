@@ -69,7 +69,8 @@ can't produce the key yet; phase 3 would need WebAuthn PRF, which the desktop ap
 - Converting an older store overwrites its records, but the browser's database files may keep the old plaintext
   until the browser compacts them. A disk copied right after the update can still hold it.
 - Checked in Chrome (and so the desktop app's engine) with real IndexedDB and Web Locks; Safari not yet.
-- Security keys (WebAuthn PRF), passkeys and Touch ID are not offered in the desktop app: its page runs on app://,
+- Opening this store with a security key (WebAuthn PRF), passkey or Touch ID is not offered in the desktop app (signing
+  in with one is, through the browser: `desktop/handover.js`): its page runs on app://,
   where Chromium refuses WebAuthn outright, and Touch ID would also need Apple signing. Running the ceremony in a
   second window on the https origin would mean trusting server-sent code with it, so the desktop app stays on the
   password and the Keychain. In a browser on https, a security key with PRF can come later.

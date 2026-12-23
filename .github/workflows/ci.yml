@@ -73,12 +73,14 @@ jobs:
       - name: Dependency audit (Electron shipped to users)
         run: npm run audit
         working-directory: desktop
-      - name: Desktop end-to-end (signup, 2FA, encrypted chat, message) against the live server
+      - name: Desktop end-to-end (signup, 2FA, encrypted chat, message; a passkey through Chrome) against the live server
         working-directory: desktop
         env:
           DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
           SECRET_KEY: ci-only-not-secret
           FLASK_ENV: development
+          WEBAUTHN_RP_ID: localhost
+          WEBAUTHN_ORIGIN: http://localhost:5003
         run: |
           # Ubuntu 24.04 blocks the unprivileged user namespaces Chromium's sandbox needs; allow them rather than
           # running Electron without its sandbox
@@ -88,3 +90,5 @@ jobs:
           for i in $(seq 30); do curl -sf http://127.0.0.1:5002/api/check-auth > /dev/null && break; sleep 1; done
           node scripts/prepare.mjs --dev
           xvfb-run -a node test/e2e.mjs || (cat /tmp/shield-server.log; exit 1)
+          SHIELD_SERVER_URL=http://localhost:5003 node scripts/prepare.mjs --dev
+          xvfb-run -a node test/passkey-e2e.mjs || (cat /tmp/shield-server.log; exit 1)

@@ -20,7 +20,9 @@ less:
 - **Links ask first.** Opening a link from a chat shows its real address (international lookalike names appear in
   their `xn--` form) before anything opens in your browser. Shield never asks for your password or code through a link.
 
-Passkeys need a real web address, so the desktop app signs in with password and authenticator code.
+**Passkeys and security keys** need a real web address, so that one step opens Shield's website in your browser. Your
+key signs there, and the answer goes straight back to the app on the same computer. Only continue on that page if you
+just started it in the app.
 
 ## Installing (the apps are not code-signed yet)
 
@@ -97,7 +99,7 @@ a server they can't talk to and show only generic errors (this happened with 1.0
 
 ## Hardening in the build
 
-- **Electron 44.9.3, pinned exactly.** CI fails on any known Electron advisory, and Dependabot proposes Electron
+- **Electron 44.13.3, pinned exactly.** CI fails on any known Electron advisory, and Dependabot proposes Electron
   security releases weekly.
 - **Window:** `contextIsolation`, `sandbox`, `webSecurity` and no `nodeIntegration`. The only preload script
   (`preload.js`) exposes `window.shieldKeychain` with two calls, seal and open, which main.js answers only for the
@@ -111,7 +113,19 @@ a server they can't talk to and show only generic errors (this happened with 1.0
 - **Lockdowns:**
   - Every pop-up, navigation and `<webview>` is blocked.
   - Only plain `https` links open, after you confirm them, and they open in your browser.
-  - Every permission except "copy to clipboard" is refused.
+  - Every permission except "copy to clipboard" and notifications is refused. A notification only ever says
+    "New message": it can show on a locked screen.
+- **Passkeys (`handover.js`):**
+  - The app asks the server for a challenge as usual. The website's `/app-link` page only has the key sign it, and
+    posts the answer to a one-time address on this computer (`127.0.0.1`, random port and path, five minutes at most).
+  - A link someone sends you gets them nothing on their computer: the answer goes to the one the browser runs on. If
+    a program of theirs runs on yours, it could catch the answer to a request they started. So use your key on that
+    page only if you just started it in the app. Phones are refused there.
+  - The request is given out once, and a second fetch ends it. A malicious program running as you can still try to be
+    faster than your browser; Shield can't protect a computer that runs one.
+  - Your browser's history keeps the page's address, with the request in it. It's dead after use, but for adding a key
+    it includes your username and your existing keys' ids.
+  - The website may post to `127.0.0.1` from that one page only (`vercel.json`).
 - **Page security policy:** the page gets the same CSP as the web app (copied from `vercel.json` at build time).
   Behind it, the page may load nothing but `app://shield`.
 - **Fuses:**

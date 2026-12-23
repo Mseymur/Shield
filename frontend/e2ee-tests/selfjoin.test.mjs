@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { joinGroupExternal } from 'ts-mls/createCommit.js';
-import { decodeMlsMessage, encodeMlsMessage } from 'ts-mls/message.js';
+import {
+  decode, defaultKeyPackageEqualityConfig, defaultProposalTypes, encode, joinGroupExternal, mlsMessageDecoder, mlsMessageEncoder,
+} from 'ts-mls';
 
 import {
-  addMembers, createChatGroup, decodeIdentity, decodeKeyPackage, deserializeState, encryptPayload, getSuite, groupInfoFor,
+  addMembers, commitPolicy, createChatGroup, decodeIdentity, decodeKeyPackage, deserializeState, encodeIdentity, encryptPayload,
+  getSuite, groupInfoFor,
   joinExternal, members, processIncoming, replaceDevices, serializeState,
 } from '../src/e2ee/mls.js';
 import { CHAT, groupOfThree, makeDevice, makeServer, wire } from './fixtures.mjs';
@@ -16,13 +18,15 @@ const fresh = (state, device) => deserializeState(serializeState(state), device.
 
 // What a modified client could send: an external commit removing whichever leaf `pick` chooses (or none)
 async function rawExternalCommit(groupInfoBytes, device, pick) {
-  const [{ groupInfo }] = decodeMlsMessage(wire(groupInfoBytes), 0);
+  const { groupInfo } = decode(mlsMessageDecoder, wire(groupInfoBytes));
   const kp = await device.keyPackage();
-  const config = { ...device.config, keyPackageEqualityConfig: { compareKeyPackageToLeafNode: (_, leaf) => !!pick?.(leaf) } };
-  // resync false for "remove nobody": ts-mls 1.6.4 loops forever on a resync that matches no leaf
-  const { publicMessage } = await joinGroupExternal(groupInfo, kp.publicPackage, kp.privatePackage, pick !== null,
-    await getSuite(), undefined, config);
-  return encodeMlsMessage({ version: 'mls10', wireformat: 'mls_public_message', publicMessage });
+  const config = { ...device.config, keyPackageEqualityConfig: { ...defaultKeyPackageEqualityConfig, compareKeyPackageToLeafNode: (_, leaf) => !!pick?.(leaf) } };
+  // resync false for "remove nobody": ts-mls refuses a resync that matches no leaf
+  const { commit } = await joinGroupExternal({
+    context: { cipherSuite: await getSuite(), authService: config.authService, clientConfig: config }, groupInfo,
+    keyPackage: kp.publicPackage, privateKeys: kp.privatePackage, resync: pick !== null,
+  });
+  return encode(mlsMessageEncoder, commit);
 }
 const userOf = (leaf) => decodeIdentity(leaf.credential.identity).userId;
 
@@ -47,7 +51,7 @@ test('someone not in the chat can’t join by themselves', async () => {
   const { server, alice, aliceState } = await groupOfThree();
   const dave = await makeDevice(server, 4, 'dave', 44);
   const info = await groupInfoFor(aliceState);
-  await assert.rejects(joinExternal(wire(info), await dave.keyPackage(), dave.config, CHAT, 4), /not a member/);
+  await assert.rejects(joinExternal(wire(info), await dave.keyPackage(), dave.config, CHAT, 4), /no prior leaf/);
   const sneaky = await rawExternalCommit(info, dave, null);
   await assert.rejects(processIncoming(fresh(aliceState, alice), wire(sneaky)), /policy/);
 });
@@ -56,7 +60,16 @@ test('a self-join can’t remove someone else’s device', async () => {
   const { server, alice, aliceState } = await groupOfThree();
   const phone = await makeDevice(server, 3, 'carol', 34);
   const grab = await rawExternalCommit(await groupInfoFor(aliceState), phone, (leaf) => userOf(leaf) === 2);
-  await assert.rejects(processIncoming(fresh(aliceState, alice), wire(grab)), /policy/);
+  await assert.rejects(processIncoming(fresh(aliceState, alice), wire(grab)), /same person/);
+  // Shield's own policy refuses it too, without ts-mls's check in front of it
+  const { external_init: externalInit, remove } = defaultProposalTypes;
+  const ask = (removed) => commitPolicy(aliceState, 1)({
+    kind: 'commit', senderLeafIndex: undefined, newMemberLeafNode: { credential: { identity: encodeIdentity(phone.identity) } },
+    proposals: [{ proposal: { proposalType: externalInit } }, { proposal: { proposalType: remove, remove: { removed } } }],
+  });
+  const leafOf = (userId) => members(aliceState).find((m) => m.userId === userId).leafIndex;
+  assert.equal(ask(leafOf(2)), 'reject');
+  assert.equal(ask(leafOf(3)), 'accept');
 });
 
 test('a device without a certificate from Shield’s server can’t self-join', async () => {

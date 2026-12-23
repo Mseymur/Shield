@@ -26,6 +26,16 @@ function preview(record, { isMine, isBlocked, isGroup }) {
   return { prefix: isGroup ? `${oneLine(record.sender?.username) || 'Someone'}: ` : '', text: textOf(record) };
 }
 
+const mine = (record, me) => record.own || (me != null && record.sender?.userId === me);
+const blocked = (record, me, blockedIds) => !mine(record, me) && blockedIds.has(record.sender?.userId);
+// Something a person who isn't you, and whom you haven't blocked, wrote and that's still there to read
+const isFromOthers = (record, me, blockedIds) => !record.system && !record.deleted && !mine(record, me)
+  && !blocked(record, me, blockedIds);
+
+/** The id of the newest message someone else wrote here (0: none). */
+export const newestFromOthers = (records, { me, blockedIds = new Set(), now = Date.now() }) => records.reduce(
+  (newest, record) => (isVisible(record, now) && isFromOthers(record, me, blockedIds) ? Math.max(newest, record.id) : newest), 0);
+
 /**
  * { prefix, text, at, unread } for a chat's row, or null when this device holds nothing to show. me: this account's user id
  * (messages from your other devices are yours too). lastSeenId: the newest message read on this device.
@@ -34,9 +44,6 @@ export function rowSummary(records, { me, lastSeenId = 0, blockedIds = new Set()
   const visible = records.filter((record) => isVisible(record, now));
   const last = visible[visible.length - 1];
   if (!last) return null;
-  const isMine = (record) => record.own || (me != null && record.sender?.userId === me);
-  const isBlocked = (record) => !isMine(record) && blockedIds.has(record.sender?.userId);
-  const unread = visible.filter((record) => record.id > lastSeenId && !record.system && !record.deleted
-    && !isMine(record) && !isBlocked(record)).length;
-  return { ...preview(last, { isMine: isMine(last), isBlocked: isBlocked(last), isGroup }), at: last.at, unread };
+  const unread = visible.filter((record) => record.id > lastSeenId && isFromOthers(record, me, blockedIds)).length;
+  return { ...preview(last, { isMine: mine(last, me), isBlocked: blocked(last, me, blockedIds), isGroup }), at: last.at, unread };
 }

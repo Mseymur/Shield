@@ -60,3 +60,7 @@
 }
 
 /* Lock screen: switch from the password to the code */
+
+/* The desktop app's passkey step happens in the browser (BrowserStep) */
+.browser-step { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.browser-step p { margin: 0; }

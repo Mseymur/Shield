@@ -1,20 +1,18 @@
-// MLS (RFC 9420) primitives for Shield, on ts-mls 1.6.4 (pinned exactly, plus patches/ts-mls+1.6.4.patch:
-// decryptApplication below mirrors its internals). Pure functions: no network, no storage. Group state objects are
-// immutable; every call returns a new one. Checks marked "review #n" close gaps from docs/security/ts-mls-review.md.
+// MLS (RFC 9420) primitives for Shield, on ts-mls 2.0.0 (pinned exactly; public API only). Pure functions: no
+// network, no storage. Group state objects are immutable; every call returns a new one. Checks marked "review #n" close
+// gaps from docs/security/ts-mls-review.md.
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import {
-  createApplicationMessage, createCommit, createGroup, createGroupInfoWithExternalPubAndRatchetTree, decodeGroupState,
-  decodeMlsMessage, defaultCapabilities,
-  defaultKeyPackageEqualityConfig, defaultKeyRetentionConfig, defaultPaddingConfig,
-  emptyPskIndex, encodeGroupState, encodeMlsMessage, generateKeyPackageWithKey, getCiphersuiteFromName,
-  getCiphersuiteImpl, joinGroup, joinGroupExternal, processPrivateMessage, processPublicMessage, zeroOutUint8Array,
+  clientStateDecoder, clientStateEncoder, contentTypes, createApplicationMessage, createCommit, createGroup,
+  createGroupInfoWithExternalPubAndRatchetTree, decode, decodeClientStateV1, defaultCapabilities, defaultCredentialTypes,
+  defaultKeyPackageEqualityConfig, defaultKeyRetentionConfig, defaultPaddingConfig, defaultProposalTypes, encode,
+  generateKeyPackageWithKey, getCiphersuiteImpl, joinGroup, joinGroupExternal, mlsMessageDecoder, mlsMessageEncoder,
+  nodeTypes, processPrivateMessage, processPublicMessage, protocolVersions, senderTypes, wireformats, zeroOutUint8Array,
 } from 'ts-mls';
-import { unprotectPrivateMessage } from 'ts-mls/messageProtection.js';
 import { verifyDevice } from './accountKey.js';
-import { decodeRatchetTree } from 'ts-mls/ratchetTree.js';
 
 export const SUITE_NAME = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
-const MLS_VERSION = 'mls10';
+const MLS_VERSION = protocolVersions.mls10;
 const DAY_SECONDS = 86400;
 const KEY_PACKAGE_LIFETIME_DAYS = 60; // review #10: a leaked unused init key must not stay valid forever
 const KEY_PACKAGE_CLOCK_SKEW_SECONDS = 3600;
@@ -24,7 +22,20 @@ const utf8 = new TextEncoder();
 const fromUtf8 = new TextDecoder();
 
 let suitePromise;
-export const getSuite = () => (suitePromise ??= getCiphersuiteImpl(getCiphersuiteFromName(SUITE_NAME)));
+export const getSuite = () => (suitePromise ??= getCiphersuiteImpl(SUITE_NAME));
+
+// ts-mls takes its configuration on every call; Shield's states carry theirs (makeClientConfig) as clientConfig, which
+// is never serialized
+const withConfig = (state, clientConfig) => ({ ...state, clientConfig });
+const contextOf = async (clientConfig) => ({
+  cipherSuite: await getSuite(), authService: clientConfig.authService, clientConfig,
+});
+// undefined for anything unreadable; ts-mls 2 also reads versions it doesn't know, and nothing signs that field
+const decodeMessage = (bytes) => {
+  const message = decode(mlsMessageDecoder, bytes);
+  return message?.version === MLS_VERSION ? message : undefined;
+};
+const encodeMessage = (message) => encode(mlsMessageEncoder, message);
 
 const B64_CHUNK = 0x8000; // spreading a whole commit into fromCharCode overflows the call stack
 
@@ -62,7 +73,7 @@ export function decodeIdentity(bytes) {
 }
 
 export async function verifyCredential(credential, signaturePublicKey, serverPublicKey) {
-  const id = credential.credentialType === 'basic' ? decodeIdentity(credential.identity) : null;
+  const id = credential.credentialType === defaultCredentialTypes.basic ? decodeIdentity(credential.identity) : null;
   if (!id) return false;
   const suite = await getSuite();
   const message = certificateMessage(id.userId, id.username, id.deviceId, toB64(signaturePublicKey));
@@ -77,23 +88,45 @@ export async function verifyCredential(credential, signaturePublicKey, serverPub
   }
 }
 
+// ts-mls's check of every credential entering a group. oldCredential is the leaf being replaced: by the same device (a
+// key refresh) or by the same person's new device (joinExternal). So here only the person must match; a key refresh
+// that changes the device is refused in processIncoming.
+const CREDENTIAL_BATCH = 32;
+async function verifyCredentials(items, serverPublicKey) {
+  for (const { credential, signaturePublicKey, oldCredential } of items) {
+    if (!(await verifyCredential(credential, signaturePublicKey, serverPublicKey))) {
+      return { kind: 'error', error: 'device not certified' };
+    }
+    const before = oldCredential && decodeIdentity(oldCredential.credential.identity);
+    if (oldCredential && decodeIdentity(credential.identity).userId !== before?.userId) {
+      return { kind: 'error', error: 'a leaf can only pass to the same person' };
+    }
+  }
+  return { kind: 'ok' };
+}
+
 const MAX_SKIPPED_MESSAGES = 10000;
 
 export const makeClientConfig = (serverPublicKey) => ({
   // Disappearing and deleted messages leave gaps in a sender's chain; ts-mls gives up after 200 skipped steps, which
   // would silently cut a busy sender off from a member who was away. Each step is one cheap key derivation.
-  // Keep no ratchet secret for skipped messages: ts-mls would store each skipped generation's ratchet secret, from
-  // which a stolen device state re-derives every later key in that chain (RFC 9420 9.2; independent review H1). A
-  // skipped message in Shield is almost always one that was deleted or expired, so nothing is lost. Keep one old
-  // epoch only, the one decryptApplication reads (never 0: ts-mls then keeps them all).
+  // Keep no keys for skipped messages, so a stolen device state can't open them (independent review H1). A skipped
+  // message in Shield is almost always one that was deleted or expired, so nothing is lost. Keep one old epoch only,
+  // the one decryptApplication reads.
   keyRetentionConfig: {
     ...defaultKeyRetentionConfig, maximumForwardRatchetSteps: MAX_SKIPPED_MESSAGES, retainKeysForGenerations: 0,
     retainKeysForEpochs: 1,
   },
-  lifetimeConfig: { maximumTotalLifetime: BigInt(MAX_TOTAL_LIFETIME_DAYS * DAY_SECONDS), validateLifetimeOnReceive: true },
+  // Whoever adds a device checks that its key package hasn't expired (ts-mls, sentByClient). Members don't check again on
+  // receipt: a device away for weeks reads an add made in time only after that package expired, and refusing it would
+  // shut the device out of the chat for good (review of the ts-mls 2 move, finding 1). RFC 9420 7.3 leaves this to us.
+  lifetimeConfig: { maximumTotalLifetime: BigInt(MAX_TOTAL_LIFETIME_DAYS * DAY_SECONDS), validateLifetimeOnReceive: false },
   keyPackageEqualityConfig: defaultKeyPackageEqualityConfig,
   paddingConfig: defaultPaddingConfig,
-  authService: { validateCredential: (cred, key) => verifyCredential(cred, key, serverPublicKey) },
+  authService: {
+    batchSize: CREDENTIAL_BATCH,
+    validateCredentialBatch: (batches) => verifyCredentials(batches.flat(), serverPublicKey),
+  },
 });
 
 export async function newSignatureKeyPair() {
@@ -111,19 +144,21 @@ function keyPackageLifetime() {
 }
 
 export async function newKeyPackage(identity, signatureKeyPair) {
-  const credential = { credentialType: 'basic', identity: encodeIdentity(identity) };
-  const { publicPackage, privatePackage } = await generateKeyPackageWithKey(
-    credential, defaultCapabilities(), keyPackageLifetime(), [], signatureKeyPair, await getSuite());
+  const credential = { credentialType: defaultCredentialTypes.basic, identity: encodeIdentity(identity) };
+  const { publicPackage, privatePackage } = await generateKeyPackageWithKey({
+    credential, capabilities: defaultCapabilities(), lifetime: keyPackageLifetime(), signatureKeyPair,
+    cipherSuite: await getSuite(),
+  });
   return {
     publicPackage,
     privatePackage,
-    bytes: encodeMlsMessage({ keyPackage: publicPackage, wireformat: 'mls_key_package', version: MLS_VERSION }),
+    bytes: encodeMessage({ keyPackage: publicPackage, wireformat: wireformats.mls_key_package, version: MLS_VERSION }),
   };
 }
 
 export function decodeKeyPackage(bytes) {
-  const [msg] = decodeMlsMessage(bytes, 0) ?? [];
-  if (msg?.wireformat !== 'mls_key_package') throw new Error('Not an MLS KeyPackage');
+  const msg = decodeMessage(bytes);
+  if (msg?.wireformat !== wireformats.mls_key_package) throw new Error('Not an MLS KeyPackage');
   return msg.keyPackage;
 }
 
@@ -163,10 +198,11 @@ const sameBytes = (a, b) => a.length === b.length && a.every((value, i) => value
 
 function nodePublicKey(node) {
   if (!node) return null;
-  return node.nodeType === 'leaf' ? node.leaf.hpkePublicKey : node.parent.hpkePublicKey;
+  return node.nodeType === nodeTypes.leaf ? node.leaf.hpkePublicKey : node.parent.hpkePublicKey;
 }
 
-/** review #2/#3: checks RFC 9420 requires that ts-mls 1.6.4 skips. Throws if the tree is unsafe to keep. */
+/** review #2/#3: key checks RFC 9420 requires. ts-mls 2 makes them too; kept as a second layer, with Shield's own
+ *  one-leaf-per-device rule. Throws if the tree is unsafe to keep. */
 function assertTreeSane(state) {
   const seen = new Set();
   const once = (bytes) => {
@@ -177,7 +213,7 @@ function assertTreeSane(state) {
   state.ratchetTree.forEach((node) => {
     if (!node) return;
     once(nodePublicKey(node));
-    if (node.nodeType === 'leaf') once(node.leaf.signaturePublicKey);
+    if (node.nodeType === nodeTypes.leaf) once(node.leaf.signaturePublicKey);
   });
   // One leaf per device: a second leaf reusing a (person, device) pair could pass as that device unnoticed
   const devices = members(state).map((m) => `${m.userId}:${m.deviceId}`);
@@ -192,16 +228,19 @@ function assertTreeSane(state) {
 }
 
 export async function createChatGroup(chatId, ownerId, keyPackage, config, kind = 'group', peerId = null) {
-  return createGroup(groupIdFor(chatId, ownerId, kind, peerId), keyPackage.publicPackage, keyPackage.privatePackage, [],
-    await getSuite(), config);
+  return withConfig(await createGroup({
+    context: await contextOf(config), groupId: groupIdFor(chatId, ownerId, kind, peerId),
+    keyPackage: keyPackage.publicPackage, privateKeyPackage: keyPackage.privatePackage,
+  }), config);
 }
 
 /** Join from a Welcome addressed to chatId. Returns {state, ownerId}; refuses a Welcome for any other chat. */
 export async function joinFromWelcome(welcomeBytes, publicPackage, privatePackage, config, chatId, pins = {}) {
-  const [msg] = decodeMlsMessage(welcomeBytes, 0) ?? [];
-  if (msg?.wireformat !== 'mls_welcome') throw new Error('Not an MLS Welcome');
-  const state = await joinGroup(msg.welcome, publicPackage, privatePackage, emptyPskIndex, await getSuite(),
-    undefined, undefined, config);
+  const msg = decodeMessage(welcomeBytes);
+  if (msg?.wireformat !== wireformats.mls_welcome) throw new Error('Not an MLS Welcome');
+  const state = withConfig(await joinGroup({
+    context: await contextOf(config), welcome: msg.welcome, keyPackage: publicPackage, privateKeys: privatePackage,
+  }), config);
   const ids = parseGroupId(state.groupContext.groupId);
   if (!ids || ids.chatId !== Number(chatId)) throw new Error('This Welcome belongs to a different chat');
   assertTreeSane(state);
@@ -215,7 +254,7 @@ export async function joinFromWelcome(welcomeBytes, publicPackage, privatePackag
 /** This epoch's GroupInfo (public: tree, context, external key), published so a member's new device can join alone. */
 export async function groupInfoFor(state) {
   const groupInfo = await createGroupInfoWithExternalPubAndRatchetTree(state, [], await getSuite());
-  return encodeMlsMessage({ version: MLS_VERSION, wireformat: 'mls_group_info', groupInfo });
+  return encodeMessage({ version: MLS_VERSION, wireformat: wireformats.mls_group_info, groupInfo });
 }
 
 const userOfLeaf = (leafNode) => decodeIdentity(leafNode.credential.identity).userId;
@@ -223,23 +262,21 @@ const userOfLeaf = (leafNode) => decodeIdentity(leafNode.credential.identity).us
 /** A member's new device joins chatId by itself, replacing userId's previous device (MLS external commit with a
  *  Remove of that leaf). Receivers allow nothing else through this door (externalCommitAllowed). */
 export async function joinExternal(groupInfoBytes, keyPackage, config, chatId, userId, pins = {}) {
-  const [msg] = decodeMlsMessage(groupInfoBytes, 0) ?? [];
-  if (msg?.wireformat !== 'mls_group_info') throw new Error('Not an MLS GroupInfo');
+  const msg = decodeMessage(groupInfoBytes);
+  if (msg?.wireformat !== wireformats.mls_group_info) throw new Error('Not an MLS GroupInfo');
   const ids = parseGroupId(msg.groupInfo.groupContext.groupId);
   if (!ids || ids.chatId !== Number(chatId)) throw new Error('This group info belongs to a different chat');
-  const tree = msg.groupInfo.extensions.find((ex) => ex.extensionType === 'ratchet_tree');
-  // Checked here first: with no matching leaf, ts-mls 1.6.4's resync search uses index -1 and never returns
-  const groupTree = tree && decodeRatchetTree(tree.extensionData, 0)?.[0];
-  if (!groupTree?.some((node) => node?.nodeType === 'leaf' && userOfLeaf(node.leaf) === userId)) {
-    throw new Error('This account is not a member of that chat');
-  }
   // The previous device is found by person, not by key: it's a different device with different keys
-  const byUser = { ...config, keyPackageEqualityConfig: { compareKeyPackageToLeafNode: (_, leaf) => userOfLeaf(leaf) === userId } };
-  const { publicMessage, newState } = await joinGroupExternal(msg.groupInfo, keyPackage.publicPackage,
-    keyPackage.privatePackage, true, await getSuite(), undefined, byUser);
-  const removed = publicMessage.content.commit.proposals.some(({ proposal }) => proposal.proposalType === 'remove');
+  const compareKeyPackageToLeafNode = (_, leaf) => userOfLeaf(leaf) === userId;
+  const byUser = { ...config, keyPackageEqualityConfig: { ...defaultKeyPackageEqualityConfig, compareKeyPackageToLeafNode } };
+  // ts-mls refuses ("no prior leaf") when this person has no device in the group
+  const { commit: message, newState } = await joinGroupExternal({
+    context: await contextOf(byUser), groupInfo: msg.groupInfo, keyPackage: keyPackage.publicPackage,
+    privateKeys: keyPackage.privatePackage, resync: true,
+  });
+  const removed = message.publicMessage.content.commit.proposals.some(({ proposal }) => proposal.proposalType === defaultProposalTypes.remove);
   if (!removed) throw new Error('This account is not a member of that chat');
-  const state = { ...newState, clientConfig: config };
+  const state = withConfig(newState, config);
   assertTreeSane(state);
   assertAccountKeys(state, pins);
   // Same check as joinFromWelcome: a direct chat holds only the two friends (re-audit N4)
@@ -248,7 +285,7 @@ export async function joinExternal(groupInfoBytes, keyPackage, config, chatId, u
   }
   return {
     state, ownerId: ids.ownerId, kind: ids.kind,
-    commitBytes: encodeMlsMessage({ version: MLS_VERSION, wireformat: 'mls_public_message', publicMessage }),
+    commitBytes: encodeMessage(message),
   };
 }
 
@@ -256,7 +293,7 @@ export const epochOf = (state) => Number(state.groupContext.epoch);
 
 export function memberAt(state, leafIndex) {
   const node = state.ratchetTree[leafIndex * 2];
-  return node?.nodeType === 'leaf' ? decodeIdentity(node.leaf.credential.identity) : null;
+  return node?.nodeType === nodeTypes.leaf ? decodeIdentity(node.leaf.credential.identity) : null;
 }
 
 export function members(state) {
@@ -345,31 +382,35 @@ export async function safetyNumber(state, userA, userB) {
 }
 
 async function commit(state, proposals, authenticatedData = new Uint8Array()) {
-  const result = await createCommit({ state, cipherSuite: await getSuite() },
-    { extraProposals: proposals, ratchetTreeExtension: true, authenticatedData });
-  assertTreeSane(result.newState); // never send a commit that honest receivers would have to reject
-  // result.consumed is NOT wiped here: those secrets still belong to the state the commit was built from, which the
-  // caller keeps if the server refuses the commit (review H2). The caller drops that state once the commit lands.
+  const result = await createCommit({
+    context: await contextOf(state.clientConfig), state, extraProposals: proposals, ratchetTreeExtension: true, authenticatedData,
+  });
+  const newState = withConfig(result.newState, state.clientConfig); // createCommit builds a state without it
+  assertTreeSane(newState); // never send a commit that honest receivers would have to reject
+  // Neither result.consumed nor consumedOnReject is wiped here: until the server answers, either state may be the one
+  // that's kept (review H2). The caller drops the other.
   return {
-    state: result.newState,
-    commitBytes: encodeMlsMessage(result.commit),
-    welcomeBytes: result.welcome
-      && encodeMlsMessage({ welcome: result.welcome, wireformat: 'mls_welcome', version: MLS_VERSION }),
+    state: newState,
+    // What to carry on from if the server refuses: the same epoch, with this commit's encryption key used up. Building
+    // the next commit from the state before it would encrypt a second message with that key (GHSA-w5j2-8wph-8rgw)
+    stateIfRefused: withConfig(result.newStateOnReject, state.clientConfig),
+    commitBytes: encodeMessage(result.commit),
+    welcomeBytes: result.welcome && encodeMessage(result.welcome),
   };
 }
 
 /** One device per person: add someone's new device and remove their previous ones in the same commit. */
 export const replaceDevices = (state, keyPackages, oldLeafIndexes, approvalsData) => commit(state, [
-  ...keyPackages.map((keyPackage) => ({ proposalType: 'add', add: { keyPackage } })),
-  ...oldLeafIndexes.map((removed) => ({ proposalType: 'remove', remove: { removed } })),
+  ...keyPackages.map((keyPackage) => ({ proposalType: defaultProposalTypes.add, add: { keyPackage } })),
+  ...oldLeafIndexes.map((removed) => ({ proposalType: defaultProposalTypes.remove, remove: { removed } })),
 ], approvalsData);
 
 /** approvalsData: encodeApprovals(...) for anyone new in a group (see approvedByEveryone). */
 export const addMembers = (state, keyPackages, approvalsData) =>
-  commit(state, keyPackages.map((keyPackage) => ({ proposalType: 'add', add: { keyPackage } })), approvalsData);
+  commit(state, keyPackages.map((keyPackage) => ({ proposalType: defaultProposalTypes.add, add: { keyPackage } })), approvalsData);
 
 export const removeLeaves = (state, leafIndexes) =>
-  commit(state, leafIndexes.map((removed) => ({ proposalType: 'remove', remove: { removed } })));
+  commit(state, leafIndexes.map((removed) => ({ proposalType: defaultProposalTypes.remove, remove: { removed } })));
 
 /** Empty commit with an UpdatePath: fresh keys for this device (post-compromise security) and a leaf that no
  *  longer carries the KeyPackage's expiry date (review M6). */
@@ -454,14 +495,14 @@ function decodeRemoval(bytes) {
 
 /** Commit the removal a vote decided: every device of that person, nothing else. */
 export const removeByVote = (state, removal) => commit(state,
-  members(state).filter((m) => m.userId === removal.vote.targetId).map((m) => ({ proposalType: 'remove', remove: { removed: m.leafIndex } })),
+  members(state).filter((m) => m.userId === removal.vote.targetId).map((m) => ({ proposalType: defaultProposalTypes.remove, remove: { removed: m.leafIndex } })),
   encodeRemoval(removal));
 
 // What a commit carrying a passed vote may do: remove every device of that one person and nothing else
 function votedRemovalAllowed(state, proposals, sender, removal) {
   const target = removal.vote.targetId;
   const theirs = members(state).filter((m) => m.userId === target).map((m) => m.leafIndex).sort((a, b) => a - b);
-  const removed = proposals.map(({ proposal }) => (proposal.proposalType === 'remove' ? proposal.remove.removed : -1)).sort((a, b) => a - b);
+  const removed = proposals.map(({ proposal }) => (proposal.proposalType === defaultProposalTypes.remove ? proposal.remove.removed : -1)).sort((a, b) => a - b);
   return sender.userId !== target && theirs.length > 0 && removed.join(',') === theirs.join(',');
 }
 
@@ -564,9 +605,10 @@ function externalCommitAllowed(state, proposals, leafNode) {
     return false;
   }
   if (!joiner) return false; // fail closed without a TypeError (re-audit INFO)
-  const types = proposals.map(({ proposal }) => proposal.proposalType).sort();
-  if (types.join() !== 'external_init,remove') return false;
-  const { proposal } = proposals.find((p) => p.proposal.proposalType === 'remove');
+  const types = proposals.map(({ proposal }) => proposal.proposalType);
+  const { external_init: externalInit, remove } = defaultProposalTypes;
+  if (types.length !== 2 || !types.includes(externalInit) || !types.includes(remove)) return false;
+  const { proposal } = proposals.find((p) => p.proposal.proposalType === remove);
   return memberAt(state, proposal.remove.removed)?.userId === joiner.userId;
 }
 
@@ -584,13 +626,13 @@ export function commitPolicy(state, ownerId, chatKind = 'group', peerId = null) 
     }
     const approvals = decodeApprovals(authenticatedData);
     // People getting a new device in this same commit: their previous devices may be replaced (one device each)
-    const replacing = new Set(proposals.filter(({ proposal }) => proposal.proposalType === 'add'
+    const replacing = new Set(proposals.filter(({ proposal }) => proposal.proposalType === defaultProposalTypes.add
       && !isNewcomer(state, proposal)).map(({ proposal }) => addedUserId(proposal)));
     const allowed = proposals.every(({ proposal }) => {
-      if (proposal.proposalType === 'add') {
+      if (proposal.proposalType === defaultProposalTypes.add) {
         return addAllowed(state, proposal, sender, ownerId, chatKind, approvals, peerId);
       }
-      if (proposal.proposalType !== 'remove') return false;
+      if (proposal.proposalType !== defaultProposalTypes.remove) return false;
       // The owner removes anyone (in a direct chat that's how a friend who left or deleted their account goes);
       // any other device removes only itself, or a person's old device in the commit that adds their new one (H3)
       return sender.userId === ownerId || proposal.remove.removed === senderLeafIndex
@@ -610,37 +652,32 @@ function padded(payload) {
 }
 
 export async function encryptPayload(state, payload) {
-  const result = await createApplicationMessage(state, padded(payload), await getSuite());
+  const result = await createApplicationMessage({
+    context: await contextOf(state.clientConfig), state, message: padded(payload),
+  });
   result.consumed.forEach(zeroOutUint8Array);
   return {
     state: result.newState,
-    bytes: encodeMlsMessage({ privateMessage: result.privateMessage, wireformat: 'mls_private_message', version: MLS_VERSION }),
+    bytes: encodeMessage(result.message),
   };
 }
 
-// ts-mls 1.6.4 verifies the sender's signature but does not return who it was. For application messages we run
-// its own unprotect step (the same calls processPrivateMessage makes) to keep the authenticated sender leaf.
-async function decryptApplication(state, pm, suite) {
+async function decryptApplication(state, pm) {
   const current = pm.epoch === state.groupContext.epoch;
   // review #8: the server only accepts current-epoch messages, so honest traffic is at most one epoch behind
   // (a committer reading messages that were ordered before its own commit). Refuse anything older.
   if (!current && pm.epoch !== state.groupContext.epoch - 1n) throw new Error('Message epoch is too old');
   const data = current ? state : state.historicalReceiverData.get(pm.epoch);
   if (!data) throw new Error('Cannot decrypt: epoch too old');
-  const senderDataSecret = current ? state.keySchedule.senderDataSecret : data.senderDataSecret;
-  const result = await unprotectPrivateMessage(senderDataSecret, pm, data.secretTree, data.ratchetTree,
-    data.groupContext, state.clientConfig.keyRetentionConfig, suite);
-  if (result.content.content.contentType !== 'application') throw new Error('Expected an application message');
+  const result = await processPrivateMessage({
+    context: await contextOf(state.clientConfig), state, privateMessage: pm, callback: () => 'reject',
+  });
+  if (result.kind !== 'applicationMessage') throw new Error('Expected an application message');
   // From here on the ratchet has advanced: always return newState, even if the payload turns out to be junk
-  const newState = current
-    ? { ...state, secretTree: result.tree }
-    : { ...state, historicalReceiverData: new Map(state.historicalReceiverData).set(pm.epoch, { ...data, secretTree: result.tree }) };
-  const { sender } = result.content.content;
-  const senderIdentity = sender.senderType === 'member'
-    ? decodeIdentity((current ? state : data).ratchetTree[sender.leafIndex * 2].leaf.credential.identity)
-    : null;
+  const senderIdentity = memberAt(data, result.senderLeafIndex); // the tree of the epoch it was sent in
+  const payload = parsePayload(result.message);
   result.consumed.forEach(zeroOutUint8Array);
-  return { state: newState, sender: senderIdentity, payload: parsePayload(result.content.content.applicationData) };
+  return { state: result.newState, sender: senderIdentity, payload };
 }
 
 function parsePayload(bytes) {
@@ -670,14 +707,16 @@ const identityOrNull = (leafNode) => {
 // The only plaintext-framed message Shield accepts: a member's new device joining by itself (joinExternal).
 async function processExternalCommit(state, pm, pins) {
   if (!sameBytes(pm.content.groupId, state.groupContext.groupId)) throw new Error('Message is for another group');
-  if (pm.content.contentType !== 'commit' || pm.content.sender.senderType !== 'new_member_commit') {
+  if (pm.content.contentType !== contentTypes.commit || pm.content.sender.senderType !== senderTypes.new_member_commit) {
     throw new Error('Unexpected public message');
   }
-  let joinerLeaf;
+  // Who is joining, for the policy: ts-mls has checked the signature over this very content before it asks
+  const joinerLeaf = pm.content.commit.path?.leafNode;
   const policy = commitPolicy(state, ownerOf(state), kindOf(state), peerOf(state));
-  const result = await processPublicMessage(state, pm, emptyPskIndex, await getSuite(), (incoming) => {
-    joinerLeaf = incoming.newMemberLeafNode;
-    return incoming.senderLeafIndex === undefined ? policy(incoming) : 'reject';
+  const result = await processPublicMessage({
+    context: await contextOf(state.clientConfig), state, publicMessage: pm,
+    callback: (incoming) => (
+      incoming.senderLeafIndex === undefined ? policy({ ...incoming, newMemberLeafNode: joinerLeaf }) : 'reject'),
   });
   // processPublicMessage returns processCommit's result directly (no kind: 'newState' wrapper)
   if (result.actionTaken !== 'accept' || !result.newState) throw new Error('Commit rejected by policy');
@@ -696,25 +735,27 @@ async function processExternalCommit(state, pm, pins) {
 }
 
 /** Process one message from the delivery service. Returns {state, kind, sender?, payload?, removedSelf?}. */
-export async function processIncoming(state, bytes, pins = {}) {
-  const [msg] = decodeMlsMessage(bytes, 0) ?? [];
-  if (msg?.wireformat === 'mls_public_message') return processExternalCommit(state, msg.publicMessage, pins);
-  if (msg?.wireformat !== 'mls_private_message') throw new Error('Unexpected wire format');
+export async function processIncoming(state, bytes, pins = {}, usedVotes = []) {
+  const msg = decodeMessage(bytes);
+  if (msg?.wireformat === wireformats.mls_public_message) return processExternalCommit(state, msg.publicMessage, pins);
+  if (msg?.wireformat !== wireformats.mls_private_message) throw new Error('Unexpected wire format');
   // review #6: never let one group's traffic be read under another chat's state
   if (!sameBytes(msg.privateMessage.groupId, state.groupContext.groupId)) throw new Error('Message is for another group');
-  const suite = await getSuite();
-  if (msg.privateMessage.contentType === 'application') {
-    return { kind: 'application', ...(await decryptApplication(state, msg.privateMessage, suite)) };
+  if (msg.privateMessage.contentType === contentTypes.application) {
+    return { kind: 'application', ...(await decryptApplication(state, msg.privateMessage)) };
   }
   let committer;
   let proposals = [];
-  let authenticatedData;
+  // Members' approvals or votes: ts-mls has checked the committer's signature over these bytes before it asks the policy
+  const { authenticatedData } = msg.privateMessage;
   const policy = commitPolicy(state, ownerOf(state), kindOf(state), peerOf(state));
-  const result = await processPrivateMessage(state, msg.privateMessage, emptyPskIndex, suite, (incoming) => {
-    committer = incoming.senderLeafIndex;
-    proposals = incoming.proposals ?? [];
-    authenticatedData = incoming.authenticatedData;
-    return policy(incoming);
+  const result = await processPrivateMessage({
+    context: await contextOf(state.clientConfig), state, privateMessage: msg.privateMessage,
+    callback: (incoming) => {
+      committer = incoming.senderLeafIndex;
+      proposals = incoming.proposals ?? [];
+      return policy({ ...incoming, authenticatedData });
+    },
   });
   // review #7: `consumed` aliases secrets the kept state still uses until the commit is known to be accepted
   if (result.kind !== 'newState' || result.actionTaken !== 'accept') throw new Error('Commit rejected by policy');
@@ -729,23 +770,43 @@ export async function processIncoming(state, bytes, pins = {}) {
     assertTreeSane(result.newState);
     assertAccountKeys(result.newState, pins);
   }
-  result.consumed.forEach(zeroOutUint8Array);
-  const replacedBy = removedSelf ? replacementOf(state, proposals.filter(({ proposal }) => proposal.proposalType === 'add')
-    .map(({ proposal }) => identityOrNull(proposal.add.keyPackage.leafNode))) : null;
-  // A removal a vote decided (the policy already checked it): its id, so a device can refuse the same vote twice
+  // A removal a vote decided (the policy already checked it). A vote decides one removal: the same signatures again (the
+  // person re-added since) are refused, and before anything is wiped, since the state we then keep needs those secrets
   const removal = kindOf(state) === 'group' ? decodeRemoval(authenticatedData) : null;
   const vote = removal && removalVotePasses(state, removal) ? removal.vote.id : null; // never a made-up "by a vote"
+  if (vote && usedVotes.includes(vote)) throw new Error('This removal vote was already used');
+  result.consumed.forEach(zeroOutUint8Array);
+  const replacedBy = removedSelf ? replacementOf(state, proposals.filter(({ proposal }) => proposal.proposalType === defaultProposalTypes.add)
+    .map(({ proposal }) => identityOrNull(proposal.add.keyPackage.leafNode))) : null;
   return { kind: 'commit', state: result.newState, removedSelf, committer: memberAt(state, committer), replacedBy, vote };
 }
 
 // ---- persistence ----
 
-export const serializeState = (state) => encodeGroupState(state);
+export const serializeState = (state) => encode(clientStateEncoder, state);
 
 export function deserializeState(bytes, config) {
   // Decode a copy: ts-mls decodes into views of the input, and wiping used secrets after a commit would otherwise
   // wipe them inside the stored bytes too (the in-memory store returns the same array on every read)
-  const [state] = decodeGroupState(new Uint8Array(bytes), 0) ?? [];
+  const state = decode(clientStateDecoder, new Uint8Array(bytes));
   if (!state) throw new Error('Corrupt group state');
-  return { ...state, clientConfig: config };
+  return withConfig(state, config);
+}
+
+/** Saved bytes this version can open: the same ones, or a state ts-mls 1.6.4 saved (Shield before the move to 2.0.0,
+ *  which lays it out differently), converted. Throws if neither version reads them. With a config the state also moves
+ *  past its next commit key: 1.6.4 kept the state from before a commit, so a refused one had used that key already. */
+export async function upgradeState(bytes, config) {
+  try {
+    deserializeState(bytes);
+    return bytes;
+  } catch {
+    const state = await decodeClientStateV1({ encodedState: new Uint8Array(bytes), cipherSuite: await getSuite() });
+    const converted = serializeState(state);
+    if (!config || state.groupActiveState?.kind !== 'active') return converted;
+    return selfUpdate(deserializeState(converted, config)).then(({ stateIfRefused }) => serializeState(stateIfRefused), (error) => {
+      console.warn('Converted without moving past its next key:', error.message); // the chat matters more
+      return converted;
+    });
+  }
 }

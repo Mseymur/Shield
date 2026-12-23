@@ -11,16 +11,20 @@ const routing = require('./routing');
 const settings = require('./settings');
 const updates = require('./updates');
 const keychain = require('./keychain');
+const { createHandover } = require('./handover');
 const config = require('./build-config.json');
 
 const WEB_ROOT = path.join(__dirname, 'web');
 const REQUEST_TIMEOUT_MS = 30_000;
-const PERMISSIONS = new Set(['clipboard-sanitized-write']); // "Copy join code"; everything else is refused
+// "Copy join code", and "New message" once turned on in Account (frontend/src/notify.js); everything else is refused
+const PERMISSIONS = new Set(['clipboard-sanitized-write', 'notifications']);
+const APP_ID = 'app.shield.desktop'; // package.json's appId: Windows shows notifications only for the shortcut's id
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 app.enableSandbox();
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
 let serverOrigin;
 try {
@@ -224,12 +228,28 @@ app.on('web-contents-created', (_event, contents) => {
 
 let mainWindow = null;
 
+// Passkeys and security keys: the one step done in the person's own browser (handover.js), only for our own page
+function installPasskeyBridge() {
+  const handover = createHandover({ serverOrigin, open: (url) => shell.openExternal(url) });
+  ipcMain.handle('shield-passkey:ask', async (event, kind, options) => {
+    if (!keychain.trustedSender(event, mainWindow)) return null;
+    const result = await handover.ask(kind, options);
+    if (result.credential && mainWindow) { // back from the browser
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      app.focus({ steal: true });
+      mainWindow.focus();
+    }
+    return result;
+  });
+  ipcMain.handle('shield-passkey:cancel', (event) => { if (keychain.trustedSender(event, mainWindow)) handover.cancel(); });
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1100, height: 760, minWidth: 360, minHeight: 520, show: false, title: 'Shield',
     webPreferences: {
       contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged,
-      preload: path.join(__dirname, 'preload.js'), // only window.shieldKeychain (keychain.js)
+      preload: path.join(__dirname, 'preload.js'), // only window.shieldKeychain and window.shieldPasskey
     },
   });
   mainWindow.setContentProtection(current.screenSecurity); // before the first frame is shown
@@ -257,9 +277,13 @@ if (!app.requestSingleInstanceLock()) {
     for (const [channel, operation] of [['shield-keychain:seal', keychain.seal], ['shield-keychain:open', keychain.open]]) {
       ipcMain.handle(channel, (event, value) => (keychain.trustedSender(event, mainWindow) ? operation(safeStorage, value) : null));
     }
+    installPasskeyBridge();
     routing.LOCK_EVENTS.forEach((event) => powerMonitor.on(event, () => lockSession(event)));
     createWindow();
-    app.on('activate', () => { if (!mainWindow) createWindow(); });
+    app.on('activate', () => { // the Dock icon, or a notification
+      if (!mainWindow) createWindow();
+      else if (mainWindow.isMinimized()) mainWindow.restore();
+    });
     checkForUpdate();
     setInterval(checkForUpdate, updates.CHECK_INTERVAL_MS);
   });

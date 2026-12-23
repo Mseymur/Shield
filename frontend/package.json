@@ -11,22 +11,21 @@
     "@fortawesome/fontawesome-svg-core": "^6.3.0",
     "@fortawesome/free-solid-svg-icons": "^6.3.0",
     "@fortawesome/react-fontawesome": "^0.2.0",
-    "@noble/curves": "2.0.1",
-    "@noble/hashes": "2.0.1",
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "@simplewebauthn/browser": "14.0.0",
-    "patch-package": "8.0.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router-dom": "7.18.8",
-    "ts-mls": "1.6.4"
+    "ts-mls": "2.0.0"
   },
   "scripts": {
     "start": "vite",
     "build": "vite build",
     "vercel-build": "VITE_BUILD_ID=$VERCEL_GIT_COMMIT_SHA vite build",
     "test": "vitest run",
-    "lint": "eslint src --max-warnings 0",
-    "postinstall": "patch-package --error-on-fail || (rm -rf node_modules/ts-mls && npm install --no-save --ignore-scripts && patch-package --error-on-fail)"
+    "lint": "eslint src --max-warnings 0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "6.1.2",

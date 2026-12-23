@@ -6,7 +6,7 @@ Shield modifies, embeds or redistributes them.
 
 | Component | Licence | How Shield uses it |
 |---|---|---|
-| [ts-mls](https://github.com/LukaJCB/ts-mls) 1.6.4, © 2025 Luka Jacobowitz | MIT | Patched by `frontend/patches/ts-mls+1.6.4.patch`; `frontend/src/e2ee/mls.js` mirrors a few lines of its internals. |
+| [ts-mls](https://github.com/LukaJCB/ts-mls) 2.0.0, © 2025 Luka Jacobowitz | MIT | Used unmodified; `frontend/src/e2ee/mls.js` mirrors a few lines of its internals. |
 | [Font Awesome Free](https://fontawesome.com) solid icons | Icons CC BY 4.0, code MIT | Icons in the web and desktop apps. |
 | Atkinson Hyperlegible Next and Mono, Doto, Geist Mono (via [Fontsource](https://fontsource.org)) | SIL Open Font License 1.1 | Bundled web fonts. |
 | [Unicode confusables.txt](https://www.unicode.org/Public/security/latest/confusables.txt) | Unicode License v3 | Source data for the generated tables in `confusables.py` and the matching JS table. |

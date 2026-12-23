@@ -11,7 +11,7 @@ from security import SIGN_IN_ENDPOINTS, UNLOCK_ENDPOINTS, json_body, require_log
 
 # The "Last updated" date of docs/legal/terms.md. Bump it together with frontend/src/pages/legal/version.js whenever
 # docs/legal changes: everyone is then asked to accept again.
-TERMS_VERSION = '2026-10-27.2'
+TERMS_VERSION = '2026-12-23'
 ACCEPT_TERMS = 'Please accept the Terms to continue'
 TERMS_REQUIRED = 'Please accept the updated Terms to continue'
 

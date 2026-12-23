@@ -1,6 +1,6 @@
 # Shield Terms of Service
 
-Last updated: 27 October 2026
+Last updated: 23 December 2026 (passkeys in the desktop apps)
 
 These terms apply when you use Shield: the Shield web app at the address this instance is served from and the Shield desktop apps. By creating an account or using Shield, you agree to them. If you don't agree, don't use Shield.
 
@@ -49,7 +49,7 @@ You are responsible for:
 - Sessions end after 30 idle minutes, and after 30 days at most.
 - When an account is deleted, its username is retired, so nobody can sign up with it again.
 - If you choose "delete my account if I'm away", we erase your account after that many days without use.
-- Passkeys work in the browser, not in the desktop apps.
+- In the desktop apps, passkeys and security keys open your browser for a moment.
 
 ## Acceptable use
 

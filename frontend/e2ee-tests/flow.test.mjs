@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createApi } from '../src/e2ee/api.js';
 import { decryptName, encryptName, joinCodeWithKey, newNameKey, splitJoinCode } from '../src/e2ee/chatName.js';
 import { createE2EEClient } from '../src/e2ee/client.js';
+import { deserializeState } from '../src/e2ee/mls.js';
 import { TERMS_VERSION } from '../src/pages/legal/version.js';
 import { createMemoryStore } from '../src/e2ee/store.js';
 import { freePort, logIn, secretOf, signUp } from './live.mjs';
@@ -37,8 +38,13 @@ function totp(secretBase32, offsetSteps = 0) {
 function browser({ accountSecret = () => null } = {}) {
   let cookie = '';
   const ip = `10.${randomInt(255)}.${randomInt(255)}.${randomInt(255)}`;
-  const faults = { dropNextCommitResponse: false };
+  const faults = { dropNextCommitResponse: false, refuseCommits: 0 };
+  const store = createMemoryStore();
   const http = async (path, options = {}) => {
+    if (faults.refuseCommits && path.endsWith('/commits') && options.method === 'POST') {
+      faults.refuseCommits -= 1;
+      return new Response(JSON.stringify({ error: 'stale epoch' }), { status: 409, headers: { 'content-type': 'application/json' } });
+    }
     const response = await fetch(BASE + path, { ...options, headers: { ...options.headers, cookie, 'X-Real-IP': ip } });
     const session = response.headers.getSetCookie().find((c) => c.startsWith('session='));
     if (session) cookie = session.split(';')[0];
@@ -53,7 +59,7 @@ function browser({ accountSecret = () => null } = {}) {
     return response;
   };
   const form = (path, fields) => http(path, { method: 'POST', body: new URLSearchParams(fields) }).then((r) => r.json());
-  return { http, form, faults, e2ee: createE2EEClient({ api: createApi(http), store: createMemoryStore(), accountSecret }) };
+  return { http, form, faults, store, e2ee: createE2EEClient({ api: createApi(http), store, accountSecret }) };
 }
 
 // One signed-in device at a time: signing in elsewhere signed this browser out. Sign it back in (same cookie jar,
@@ -262,6 +268,26 @@ test('review fixes: lost commit response, delete rights, revoked devices, no dow
 
   // The client, not the server, decides whether a chat is end-to-end encrypted
   assert.equal(await carol.e2ee.isKnownE2EE(String(chat.id)), true);
+});
+
+test('commits the server refuses each use up their encryption key, and the chat carries on', { skip: !DB }, async () => {
+  const alice = await user('refusedowner');
+  const bob = await user('refusedjoiner');
+  const { chat } = await alice.form('/api/chats/create', { name_ct: NAME_CT, is_group: '1', e2ee: '1' });
+  await alice.e2ee.createGroup(chat.id);
+  await bob.form('/api/chats/join', { chat_code: chat.join_code });
+  const handshakes = async () => {
+    const state = deserializeState((await alice.store.getGroup(chat.id)).state);
+    return state.secretTree.leafNodes[state.privatePath.leafIndex * 2]?.handshake.generation ?? 0;
+  };
+  const before = await handshakes();
+  alice.faults.refuseCommits = 2; // both tries
+  await assert.rejects(alice.e2ee.approveJoinRequests(chat.id));
+  assert.equal(await handshakes(), before + 2);
+  assert.equal((await alice.store.getGroup(chat.id)).pendingCommit, null);
+  await alice.e2ee.approveJoinRequests(chat.id);
+  await alice.e2ee.send(chat.id, 'after two refusals');
+  assert.ok(texts(await bob.e2ee.sync(chat.id)).includes('refusedowner: after two refusals'));
 });
 
 test('a new group neither shows nor erases an earlier chat with the same id', { skip: !DB }, async () => {

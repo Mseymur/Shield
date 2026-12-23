@@ -5,6 +5,7 @@ import { useE2EE } from '../contexts/E2EEContext';
 import BackupPanel from '../components/BackupPanel';
 import useOwnPattern from '../useOwnPattern';
 import { BackupVisual, FriendVisual, PasskeyVisual, PatternVisual, QuorumVisual } from './WelcomeVisuals';
+import BrowserStep from '../components/BrowserStep';
 import { addPasskey, passkeysAvailable } from '../passkeys';
 import './Auth.css';
 import './Welcome.css';
@@ -78,6 +79,7 @@ const Passkey = ({ status, error }) => (
       Passwords or your password manager.
     </p>
     <p className="welcome-muted">On a new device, Shield still asks for your password once.</p>
+    {status === 'busy' && <BrowserStep />}
     {status === 'saved' && <p className="welcome-saved" role="status">Passkey saved.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </>
@@ -95,7 +97,7 @@ const Welcome = () => {
   const [isShowingKey, setShowingKey] = useState(false);
   const heading = useRef(null);
 
-  // A passkey first where passkeys work (never in the desktop app); "Not now" is a real choice that just continues
+  // A passkey first where passkeys work; "Not now" is a real choice that just continues
   const [hasPasskeyStep] = useState(() => passkeysAvailable());
   const [passkey, setPasskey] = useState({ status: 'idle', error: '' }); // idle | busy | saved
   const steps = [

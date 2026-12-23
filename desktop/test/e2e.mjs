@@ -9,20 +9,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { totp } from './totp.mjs';
 
 const desktop = fileURLToPath(new URL('..', import.meta.url));
 const PASSWORD = 'correct horse battery';
-
-function totp(secret, stepsAhead = 0) {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const bits = [...secret.replace(/=+$/, '')].map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('');
-  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + stepsAhead));
-  const mac = crypto.createHmac('sha1', key).update(counter).digest();
-  const offset = mac[mac.length - 1] & 15;
-  return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
 
 // A fresh profile per run, so no session or keys carry over from an earlier one
 const profile = mkdtempSync(path.join(tmpdir(), 'shield-e2e-'));
@@ -56,9 +46,8 @@ try {
   const secret = await page.evaluate(() => JSON.parse(sessionStorage.getItem('signupData')).totp_secret);
   await page.getByLabel('Authenticator code').fill(totp(secret)); // submits itself at six digits
   await page.waitForURL('**/welcome');
-  // Passkeys can't run on app:// (Chromium refuses WebAuthn there), so the welcome tour never offers one
-  await page.locator('h1').first().waitFor();
-  assert.equal(await page.getByText(/passkey/i).count(), 0, 'no passkey step in the desktop app');
+  // Passkeys work in the app through the browser (test/passkey-e2e.mjs), so the tour offers one here too
+  await page.getByRole('button', { name: 'Add a passkey' }).waitFor();
 
   await page.getByRole('link', { name: 'Skip' }).click(); // the welcome tour leads to the chat list
   await page.getByRole('button', { name: /new chat/i }).first().click();
@@ -156,7 +145,7 @@ try {
   await page.locator('#unlock-password, #local-unlock-password').first().fill(PASSWORD);
   await page.getByRole('button', { name: 'Unlock' }).click();
   await page.getByRole('log', { name: 'Messages' }).getByText('hello from the desktop app').waitFor({ timeout: 30_000 });
-  console.log(`e2e ok: sign-in's code step goes back; no passkey step; ${username} signed up with 2FA, created an encrypted chat and sent a message; `
+  console.log(`e2e ok: sign-in's code step goes back; ${username} signed up with 2FA, created an encrypted chat and sent a message; `
     + 'session cookie never visible to the page; outside requests and pop-ups blocked; links confirmed first; '
     + 'screen security on by default and only turned off after confirmation; OS lock locks the session and the password unlocks it; '
     + 'a reload locks with the password (no setup) and the password brings the message back');

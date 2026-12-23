@@ -7,7 +7,7 @@ import {
   faUsers, faCalendarAlt, faCopy, faCheck, faPaperPlane, faInfoCircle,
   faKey, faCheckCircle, faClock, faLock, faUserMinus, faTrashAlt, faMobileAlt, faUserLock,
   faEye, faEyeSlash, faExclamationTriangle, faHistory, faMapMarkerAlt, faDesktop, 
-  faGlobe, faTimesCircle, faHome, faMapSigns, faQuestionCircle, faUserFriends, faEllipsisH
+  faGlobe, faTimesCircle, faHome, faMapSigns, faQuestionCircle, faUserFriends, faEllipsisH, faBell
 } from '@fortawesome/free-solid-svg-icons';
 import Header from './components/Header';
 import Notifications from './components/Notifications';
@@ -27,6 +27,8 @@ import { E2EEProvider, useE2EE } from './contexts/E2EEContext';
 const ChatShell = lazy(() => import('./pages/ChatShell'));
 const ChatRoom = lazy(() => import('./pages/ChatRoom'));
 const Profile = lazy(() => import('./pages/Profile'));
+const AppLink = lazy(() => import('./pages/AppLink'));
+const NewMessageNotifier = lazy(() => import('./components/NewMessageNotifier'));
 const StoredData = lazy(() => import('./pages/StoredData'));
 const Friends = lazy(() => import('./pages/Friends'));
 const Legal = lazy(() => import('./pages/legal/Legal'));
@@ -43,7 +45,7 @@ library.add(
   faUsers, faCalendarAlt, faCopy, faCheck, faPaperPlane, faInfoCircle,
   faKey, faCheckCircle, faClock, faLock, faUserMinus, faTrashAlt, faMobileAlt, faUserLock,
   faEye, faEyeSlash, faExclamationTriangle, faHistory, faMapMarkerAlt, faDesktop, 
-  faGlobe, faTimesCircle, faHome, faMapSigns, faQuestionCircle, faUserFriends, faEllipsisH
+  faGlobe, faTimesCircle, faHome, faMapSigns, faQuestionCircle, faUserFriends, faEllipsisH, faBell
 );
 
 // While Shield is locked nothing else renders: chat pages unmount, so their decrypted messages leave memory and
@@ -62,7 +64,7 @@ const LockGate = ({ children }) => {
   return <main className="content-container"><Suspense fallback={<PageLoading />}>{screen}</Suspense></main>;
 };
 
-function App() {
+function Shield() {
   // Add class to body if app is in standalone mode (added to home screen)
   useEffect(() => {
     if (window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches) {
@@ -78,6 +80,7 @@ function App() {
             <div className="app-container">
               <LockGate>
                 <Header />
+                <Suspense fallback={null}><NewMessageNotifier /></Suspense>
                 <main className="content-container">
                   <Suspense fallback={<PageLoading />}>
                   <Routes>
@@ -151,5 +154,9 @@ function App() {
     </Router>
   );
 }
+
+// The desktop app's passkey step stands alone: no session is read, so a locked or signed-in website doesn't get in its way
+const App = () => (window.location.pathname === '/app-link'
+  ? <Suspense fallback={<PageLoading />}><AppLink /></Suspense> : <Shield />);
 
 export default App; 

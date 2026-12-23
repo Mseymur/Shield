@@ -3,7 +3,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const BUILD_ONLY = new Set(['patch-package']);
 const FAILING = new Set(['moderate', 'high', 'critical']);
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -31,7 +30,7 @@ function closure(roots) {
   return new Set([...seen].map((path) => path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length)));
 }
 
-const runtimeRoots = Object.keys(pkg.dependencies).filter((name) => !BUILD_ONLY.has(name));
+const runtimeRoots = Object.keys(pkg.dependencies);
 const shipped = closure(runtimeRoots);
 
 let report;

@@ -1,3 +1,32 @@
+# ts-mls 2.0.0: what changed (2026-12-23)
+
+Shield runs on ts-mls 2.0.0, unpatched. The 1.6.4 review below stays as the record of what was found; its table says
+where Shield checks each point itself, and those checks are still in place as a second layer.
+
+- **Fixed in the library now:** the tree check that kept new devices out (#1), key uniqueness (#2), path keys compared
+  with the tree (#3), and three advisories published since: a member freezing a joining device
+  (GHSA-x6x3-8486-59pm), a removed member kept able to read (GHSA-36j9-xmwx-fgpm), and one encryption key used for two
+  commits (GHSA-w5j2-8wph-8rgw).
+- **That last one needed a change here:** when the server refuses a commit, the next is built from the state the
+  library returns for that case (`stateIfRefused` in `mls.js`), saved before anything is sent (`commitWith`).
+- **Saved chats** are converted at start, chat by chat under its lock (`upgradeSavedStates`). One that can't be read
+  stays exactly as it was and is shown as such. 1.6.4 can't read a converted chat, so there is no way back.
+- **Versions side by side:** messages, key refreshes and removals work both ways. A new device can't add itself from
+  group info the other version published; it joins when someone's device adds it, or when a member's device on its
+  own version has published fresh group info, which every device does right after converting.
+- **Independent review of this move** (2026-12-23; 180 random runs mixing both versions, 595 conversions, no failure).
+  Fixed from it:
+  - A device away for weeks was shut out of a chat for good when it read an add whose key package had expired since
+    (1.6.4 too). Expiry is now checked by whoever adds the device, not again by everyone on receipt.
+  - Refusing a replayed removal vote wiped keys the kept state still needed. Refused before anything is wiped now.
+  - A converted state moves past its next commit key, which 1.6.4 may have used for a refused commit.
+  - Every commit still unanswered in an epoch is remembered (three at most), not only the last.
+  - A pending commit nothing can read no longer keeps the chat itself from converting.
+- Tests: `neverlost.test.mjs` (that review), `oldstates.test.mjs` (chats saved by 1.6.4), `hardening.test.mjs`, `flow.test.mjs`. Hand-made bad messages
+  reach library internals in `internals.mjs` only.
+
+---
+
 # ts-mls 1.6.4 review: status of findings
 
 Internal review of the MLS library behind Shield's end-to-end encryption. It is **not** a substitute for an
@@ -14,7 +43,7 @@ independent audit. The full report follows this table.
 | 7 | LOW | Used secrets wiped before a commit was accepted | **Fixed**: wiped only after acceptance | `mls.js` `processIncoming` |
 | 8 | LOW | Application messages from 4 old epochs accepted | **Fixed**: at most one epoch back (a committer reading messages ordered before its own commit) | `mls.js` `decryptApplication` |
 | 9 | LOW | SenderData validation result ignored | Covered by #6 and #8 | — |
-| 10 | LOW | KeyPackages never expire | **Fixed**: 60-day lifetime enforced on receive. The server hands them out for 50 days only and then purges them | `mls.js`, `e2ee.py`, migration 006 |
+| 10 | LOW | KeyPackages never expire | **Fixed**: 60-day lifetime, checked by whoever adds the device. The server hands them out for 50 days only and then purges them | `mls.js`, `e2ee.py`, migration 006 |
 | 11 | LOW | Length leaks above 256 bytes | **Fixed**: payloads are padded to 256 / 1K / 4K / 16K buckets | `mls.js` `padded` |
 | 12 | INFO | Ed25519 strictness varies by browser | Open: optionally force `@noble/curves` verification | — |
 | 13 | INFO | No total message-size cap in the decoder | Mitigated: the server caps commits at 2 MB and messages at 64 KB | `e2ee.py` |
