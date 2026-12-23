@@ -9,8 +9,8 @@ from flask import Blueprint, jsonify, request
 bp = Blueprint('client_policy', __name__, url_prefix='/api')
 
 # Bump DESKTOP_LATEST once a release is published; raise DESKTOP_MINIMUM when older apps must stop (a security fix).
-DESKTOP_LATEST = '1.0.14'
-DESKTOP_MINIMUM = '1.0.12'
+DESKTOP_LATEST = '1.0.16'
+DESKTOP_MINIMUM = '1.0.16'
 VERSION = re.compile(r'(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})')  # ASCII digits only
 DESKTOP_CLIENT = 'desktop/'  # X-Shield-Client, set by the desktop app's main process on every request
 # 1.0.2 sends no X-Shield-Client; its User-Agent starts "ShieldDesktop/<version> (" (main.js setUserAgent)
