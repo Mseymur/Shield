@@ -56,6 +56,7 @@ keep it from harming them:
 
 1. **Before** restoring, set `KEEP_DEVICE_CHATS=1` and deploy. Devices erase a chat only when the server says it is
    gone; with this set it never says so. While it is set, a chat its owner deletes stays on the others' devices.
+   Leave it set: once it is off, devices erase the chats started after the backup as soon as they come online.
 2. **Right after** restoring, before anyone writes, move every number the server gives out past the ones it gave out
    before, so that no new message, chat or device gets the number of a lost one:
 
@@ -73,7 +74,8 @@ after the backup may stop until its owner uses "Repair chat". Chats started afte
 ## 6. Notes and limits
 
 - **Realtime is polling.** An open app asks one small question (`/api/pulse`) every 5 to 20 seconds and loads only
-  what changed. That is about 12 requests a minute for someone chatting, 3 for an app left open.
+  what changed. In a real browser that came to about 20 requests a minute in all for
+  someone chatting, 6 after a quiet minute and 3 for an app left open.
 - **Rate limits** key on `X-Real-IP`, which Vercel sets. Behind another proxy, check that it can't be spoofed.
 - **Cold starts** run one migration check and some housekeeping. It expires stale registrations and rate-limit
   rows, and deletes login history older than 90 days.

@@ -66,7 +66,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
   } = createTrust({ store, device: signedDevice, openState });
   const { nameKey, rememberNameKey, chatName } = createChatNames({ store });
   const {
-    me, membershipEvent, heldBefore, isOnHold, backLine, comeBackLines, movedAside, friendGreeting,
+    me, membershipEvent, heldBefore, isOnHold, backLine, comeBackLines, movedAside, makeRoom, friendGreeting,
     withoutSettledApprovals, applyPayload, applyOwnTimer, applyErasures, ownEffects,
   } = createEffects({ store, device: signedDevice, openState, nameKey, rememberNameKey });
   const { blobsOf, forgetMediaBlob, ...attachments } = createAttachments({ api, store, device: signedDevice, sendPayload });
@@ -518,8 +518,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
         const group = await syncLocked(chatId);
         if (!group || group.removed || group.broken) throw new Error('You are not an active member of this chat');
         const payload = typeof payloadOrBuild === 'function' ? payloadOrBuild(group) : payloadOrBuild;
-        if (!payload) return null;
-        // In a disappearing chat every text carries its lifetime; each device enforces the one its sender set
+        if (!payload) return null; // below: in a disappearing chat each text carries the lifetime its sender set
         const ttl = ['text', 'media', 'file'].includes(payload?.t) && group.timer ? group.timer : undefined;
         const sent = ttl ? { ...payload, ttl } : payload;
         const encrypted = await encryptPayload(deserializeState(group.state, config), sent);
@@ -531,7 +530,7 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
           if (error.status !== STALE_EPOCH || attempt === 1) throw error;
           continue;
         }
-        const saved = await store.getGroup(chatId);
+        const saved = await makeRoom(chatId, id);
         const { records, changes, deletedIds = [] } = await ownEffects(chatId, saved, sent, id);
         await store.saveSync(chatId, { ...saved, ...changes, skipIds: [...saved.skipIds, id] }, records, deletedIds);
         return id;
@@ -677,7 +676,8 @@ export function createE2EEClient({ api, store, locks = makeLocks(), signInMark =
           const { id } = await api.postCommit(chatId, { epoch: epochOf(state), commit, ...body });
           const erased = new Set(group.erased ?? []);
           const used = vote ? { usedVotes: [...(group.usedVotes ?? []), vote].slice(-MAX_USED_VOTES) } : {};
-          const next = withoutSettledApprovals({ ...group, ...used, pendingCommit: null, skipIds: [...group.skipIds, id] }, result.state);
+          const { lastId, skipIds } = await makeRoom(chatId, id);
+          const next = withoutSettledApprovals({ ...group, ...used, pendingCommit: null, lastId, skipIds: [...skipIds, id] }, result.state);
           await saveGroup(chatId, next, result.state, {},
             membershipEvent(state, result.state, id, new Date().toISOString(), 'You', device.userId, group.approvals, !!vote)
               .filter((record) => !mentionsAny(record, erased)));

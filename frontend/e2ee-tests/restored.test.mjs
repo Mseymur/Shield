@@ -33,3 +33,14 @@ test('nothing moves on a server that only counts up', async () => {
   await comeBackAt(store, 12);
   assert.deepEqual((await store.getMessages(CHAT)).map((m) => m.id), [5, 8, 12]);
 });
+
+test('a device the restored server still knows: what it sends next writes over nothing', async () => {
+  const store = createMemoryStore();
+  await store.saveSync(CHAT, { lastId: 6, skipIds: [8] }, [say(5, 'a'), say(6, 'b'), say(8, 'c')]);
+  const { makeRoom } = createEffects({ store, device: () => ({ userId: 1 }) });
+  const group = await makeRoom(CHAT, 5);
+  assert.deepEqual([group.lastId, group.skipIds], [5, []]);
+  await store.saveSync(CHAT, group, [say(5, 'new')]);
+  assert.deepEqual(await texts(store), ['a', 'b', 'c', 'new']);
+  assert.equal(await makeRoom(CHAT, 9).then((g) => g.lastId), 5, 'numbers that go up change nothing');
+});

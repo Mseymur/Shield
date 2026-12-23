@@ -81,6 +81,17 @@ export function createEffects({ store, device, openState, nameKey, rememberNameK
     return { records, left: ahead.map((m) => m.id).filter((id) => !taken.has(id)) };
   }
 
+  /** Before saving what this device itself just sent as `id`: a restored server that still knows the device gives it
+   *  numbers it has used already. Returns the group, which goes on from there. */
+  async function makeRoom(chatId, id) {
+    const group = await store.getGroup(chatId);
+    if (id > Math.max(group.lastId, ...group.skipIds)) return group;
+    const { records, left } = await movedAside(chatId, id);
+    const goingOn = { ...group, lastId: Math.min(group.lastId, id), skipIds: [] };
+    await store.saveSync(chatId, goingOn, records, left);
+    return goingOn;
+  }
+
   // The friend's side of "You and <name> are friends now" (the owner's side comes from its own add commit). Only on
   // first joining as a friend, not when this person's new device comes in later.
   function friendGreeting(welcome, state, ownerId, kind) {
@@ -202,6 +213,6 @@ export function createEffects({ store, device, openState, nameKey, rememberNameK
   }
 
   return {
-    me, membershipEvent, heldBefore, isOnHold, backLine, comeBackLines, movedAside, friendGreeting, withoutSettledApprovals, applyPayload, applyOwnTimer, applyErasures, ownEffects,
+    me, membershipEvent, heldBefore, isOnHold, backLine, comeBackLines, movedAside, makeRoom, friendGreeting, withoutSettledApprovals, applyPayload, applyOwnTimer, applyErasures, ownEffects,
   };
 }

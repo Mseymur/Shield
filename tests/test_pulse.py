@@ -3,7 +3,7 @@ still for what this viewer may not know."""
 from conftest import sql
 from test_contacts import befriend, direct_message
 from test_contacts import user_id as id_of
-from test_e2ee import app_blob, commit_blob, device, setup_pair
+from test_e2ee import app_blob, commit_blob, device, request_and_approve, setup_pair
 from test_removal_votes import group_of_four, start, vote, votes
 from test_safety import block
 from test_security import register
@@ -112,3 +112,13 @@ def test_one_request_opens_one_connection(monkeypatch):
     pulse(alice, chat)
     assert len(opened) == 1
     assert opened[0].closed
+
+
+def test_members_of_a_community_notice_the_owners_new_device_asking_to_join():
+    alice, bob, _, bob_dev, chat = setup_pair()
+    request_and_approve(alice, bob, chat, bob_dev['device_id'], epoch=0)
+    sql("UPDATE chats SET kind = 'community' WHERE chat_id = %s", (chat['id'],))
+    before = pulse(bob, chat)
+    sql('''INSERT INTO join_requests (chat_id, device_id) SELECT %s, id FROM devices WHERE user_id = %s LIMIT 1''',
+        (chat['id'], id_of(alice)))
+    assert changed(before, pulse(bob, chat)) == {'room'}
